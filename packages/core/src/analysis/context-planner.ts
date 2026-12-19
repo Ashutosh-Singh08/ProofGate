@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import type { ContextItem, FileIR, ScanMode } from '@proofgate/types';
 import { toPosix } from '../util/paths';
@@ -39,11 +38,9 @@ export function getChangedFiles(options: {
   const warnings: string[] = [];
   if (options.mode === 'full') return { files: [], warnings, degraded: false };
 
-  if (!fs.existsSync(path.join(options.rootDir, '.git'))) {
-    warnings.push('not a git repository; falling back to a full scan');
-    return { files: [], warnings, degraded: true };
-  }
-
+  // Note: `rootDir` may be a sub-directory of the repository (monorepo package,
+  // fixture), so we do not require a `.git` entry inside it — git itself tells
+  // us whether we are inside a work tree.
   const args =
     options.mode === 'staged'
       ? ['diff', '--cached', '--name-only']
@@ -51,11 +48,28 @@ export function getChangedFiles(options: {
 
   try {
     const output = runGit(options.rootDir, args);
+
+    // `git diff --name-only` reports paths relative to the repository root,
+    // which is not necessarily the directory being analysed (monorepos,
+    // fixtures, sub-packages). Re-base them onto `rootDir`.
+    let prefix = '';
+    try {
+      const toplevel = runGit(options.rootDir, ['rev-parse', '--show-toplevel']).trim();
+      prefix = toPosix(path.relative(toplevel, path.resolve(options.rootDir)));
+    } catch {
+      prefix = '';
+    }
+
     const files = output
       .split(/\r?\n/)
-      .map((line) => line.trim())
+      .map((line) => toPosix(line.trim()))
       .filter((line) => line.length > 0)
-      .map(toPosix);
+      .map((line) => {
+        if (prefix === '' || prefix === '.') return line;
+        return line.startsWith(`${prefix}/`) ? line.slice(prefix.length + 1) : null;
+      })
+      .filter((line): line is string => line !== null);
+
     if (files.length === 0) {
       warnings.push('no changed files detected by git; nothing to analyse');
     }
