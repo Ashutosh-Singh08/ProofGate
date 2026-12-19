@@ -119,7 +119,7 @@ Two real defects were found by this suite and fixed:
 - `sarif-importer.ts` (merging `npm audit` / Semgrep SARIF) from the PRD is not built.
 - Decision drift is persisted automatically during a scan, which can dirty a working tree.
 
-## Milestone 4 — CLI + pre-commit hook ✅
+## Milestone 4 — CLI + pre-commit hook (plus `fix` from milestone 5) ✅
 
 `packages/cli` (`proofgate`), built on `commander`, no network access except the
 optional `--from <url>` decision import.
@@ -131,6 +131,7 @@ optional `--from <url>` decision import.
 | `proofgate decide <finding-id>` | records `suppress` / `false_positive` / `accepted_risk` / `fixed` with a mandatory `--rationale` and optional `--expires 2026-12-31 \| "in 90d" \| never` |
 | `proofgate decisions [--revoke <id>] [--json]` | lists or revokes decisions |
 | `proofgate hook install\|uninstall\|status` | writes `.git/hooks/pre-commit`; an existing foreign hook is backed up and chained, and restored on uninstall |
+| `proofgate fix <finding-id>` | runs the exploit-verified `FAIL -> PATCH -> PASS` loop and writes the accepted patch (milestone 5, below) |
 | `proofgate pull-decisions --from <file\|url>` | merges decisions (offline/portable path; hosted sync ships with the server in milestone 7) |
 | `proofgate ui [--port]` | starts the local console |
 
@@ -141,10 +142,100 @@ WARN lets it through with the reason printed.
 24 CLI tests cover every command, exit-code contract, decision round-trip
 (record → suppressed → revoked → resurfaced), hook chaining, and the failure
 paths (missing rationale, unknown finding id, invalid expiry, unparsable
-decision source, unbindable port).
+decision source, unbindable port); 8 more cover `fix` (see milestone 5).
 
-**Not included:** `proofgate fix` — it needs the exploit-verified patch loop and
-ships with milestone 5 rather than as a stub that pretends to patch.
+## Milestone 5 — sandbox verification + bounded advisory AI ✅
+
+`packages/verifier`. Nothing here is simulated: the loop runs real code in a real
+worktree and only reports what it observed.
+
+| Piece | File | State |
+| --- | --- | --- |
+| Environment allow-list, hard timeout, process-tree kill | `src/sandbox/env-sanitizer.ts` | working |
+| Ephemeral git-worktree sandbox, staged-diff apply, `node_modules` link, orphan reaper | `src/sandbox/worktree-sandbox.ts` | working |
+| Providers: `disabled` (default), `ollama`, `gemini`; 8 s timeout; strict zod validation | `src/ai/llm-provider.ts` | working |
+| Veto-proof advisory triage | `src/ai/advisory-triage.ts` | working |
+| Bounded AST slice + diff normalisation + synthesis | `src/synth/patch-synthesizer.ts` | working |
+| `FAIL -> PATCH -> PASS` loop with 2 retries | `src/verify-loop.ts` | working |
+
+### What the loop actually proves
+
+1. **Prepare** — a detached git worktree at `HEAD`, optionally with the staged
+   diff applied; `node_modules` is linked (Windows junction) so the sandbox
+   starts in well under a second. Orphaned worktrees older than 10 minutes are reaped.
+2. **Baseline rescan** — the finding must be reported by the engine on the
+   pristine sandbox tree, otherwise `FAILED_TO_REPRODUCE` (no provider call is made).
+3. **Exploit before** — the generated exploit test is written to
+   `.proofgate/verify/exploit.test.js` and must **fail**. A test that passes on the
+   vulnerable code proves nothing and yields `FAILED_TO_REPRODUCE`.
+4. **Patch → typecheck → rescan → exploit after → repository tests** — every step
+   must be clean, and the rescan must show the finding gone *and* no new findings.
+5. **Retries** — on failure the stderr is fed back to the provider, 2 extra attempts.
+6. **Honest labels** — when the environment blocks a step (no database,
+   missing dependency, compiler unavailable) the result is
+   `TYPE_AND_RESCAN_VERIFIED`, never `VERIFIED`. `SKIPPED` means nothing could be
+   attempted (no sandbox, no provider); `ERROR` means the infrastructure failed.
+
+Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODUCE`,
+`SKIPPED`, `ERROR`. Every result carries the step log (`step`, `ok`, output, duration).
+
+### The AI layer cannot move the gate
+
+- `AdvisoryResult` has only `explanation`, `escalateToHuman`, `confidenceNote`; the
+  zod schema is `.strict()` and `assertNoVetoFields` additionally rejects
+  `suppress`, `suppressed`, `cvssOverride`, `gateAction`, `severity`, `status`,
+  `decision`, `ignore` **by name**.
+- A provider that returns a veto field, throws, or times out degrades to the
+  deterministic fallback advisory (which escalates to a human) and the attempt is
+  flagged — `triageFinding` never throws and never blocks the pipeline.
+- The default provider is `disabled`: no network call, no model, and `fix` honestly
+  reports `SKIPPED` rather than pretending to patch.
+
+### `proofgate fix <finding-id>`
+
+```
+--provider disabled|ollama|gemini   (default: $PROOFGATE_LLM, else disabled)
+--model <name> --apply --out <file> --staged --retries <n> --timeout <ms>
+--no-link-node-modules --keep-sandbox --explain --json
+```
+
+- Writes the accepted patch (and the exploit test) to `.proofgate/verify/` and adds
+  that directory to `.gitignore`; the working tree is untouched unless `--apply`
+  is passed, and only an accepted patch is ever applied.
+- Exit codes: `0` accepted patch, `1` rejected / not reproduced, `2` skipped, error
+  or usage problem.
+- `--explain` prints the bounded advisory; it cannot change the gate decision.
+
+### Two real defects found by the milestone-5 tests (both fixed)
+
+1. `git worktree remove` / `fs.rmSync` followed the Windows `node_modules` junction
+   and deleted the **host's** dependencies. The link is now unlinked first
+   (`unlinkLinks`) and a test asserts the host copy survives destruction.
+2. `normalizeDiff` trimmed trailing whitespace, which destroys the single-space
+   context line of an empty line and made `git apply` report `corrupt patch`.
+   Whitespace is no longer trimmed (regression test in `patch-synthesizer.test.ts`).
+
+### Measured
+
+- Full `VERIFIED` run on the express fixture (prepare + baseline rescan + exploit
+  before + patch + rescan + exploit after + tests): ≈1.3–2.0 s in the test suite;
+  a deliberately ineffective patch is rejected after the full retry budget in ≈1.2 s.
+
+### Known gaps in milestone 5
+
+- **No network isolation.** The worktree sandbox is not a container: exploit tests
+  can reach services on localhost and the internet. The Docker sandbox
+  (`--network=none`, `--pids-limit=64`, warm dependency cache) is milestone 9.
+- **The `node_modules` link is not read-only.** It avoids reinstalling, but a
+  process inside the sandbox can write through it into the host's `node_modules`.
+- The environment allow-list deviates from the PRD on Windows (`SystemRoot`,
+  `PATHEXT`, `TEMP`, `TMP`, `COMSPEC`, `WINDIR` are added) because `node.exe` will
+  not launch without them. None of them carry credentials.
+- Verification requires a git work tree; a non-git export falls back to `SKIPPED`.
+- `ScanOptions.budgetMs` is still accepted but unimplemented.
+- No template-based patch synthesis: without a configured provider there is no
+  patch, by design.
+
 
 ## Interactive console (pulled forward from milestone 8) ✅
 
@@ -177,14 +268,14 @@ dashboard from the PRD remains milestone 8.
 | core | `pnpm --filter @proofgate/core run test` | 111 |
 | core resilience | `pnpm test:resilience` | 38 |
 | types | `pnpm --filter @proofgate/types run test` | 12 |
+| verifier | `pnpm --filter @proofgate/verifier run test` | 59 |
 | console | `pnpm --filter @proofgate/console run test` | 13 |
-| cli | `pnpm --filter proofgate run test` | 24 |
+| cli | `pnpm --filter proofgate run test` | 32 |
 
 ## Not built yet
 
 | Milestone | Content |
 | --- | --- |
-| 5 | Sandbox verifier (`FAIL -> PATCH -> PASS`), advisory AI providers, `proofgate fix` |
 | 6 | LSP + VS Code extension |
 | 7 | Fastify server, Postgres, Redis/BullMQ, GitHub PR bot |
 | 8 | Next.js dashboard |

@@ -2,7 +2,7 @@
 
 Deterministic, context-aware security gate for JavaScript/TypeScript backends — it **proves** a vulnerability with a failing exploit test and **proves** the fix with a passing one.
 
-> Status: milestones 1–4 of the PRD are implemented (monorepo + frozen contracts, offline analysis engine, all ten rules, SARIF/Markdown reporters, AST cache, decision memory, resilience suite, CLI + pre-commit hook). See `docs/STATUS.md` for what is real today versus planned.
+> Status: milestones 1–5 of the PRD are implemented (monorepo + frozen contracts, offline analysis engine, all ten rules, SARIF/Markdown reporters, AST cache, decision memory, resilience suite, CLI + pre-commit hook, sandbox verifier and bounded advisory AI). See `docs/STATUS.md` for what is real today versus planned.
 
 ## Quick start
 
@@ -61,6 +61,18 @@ node packages/cli/dist/bin.js decide <finding-id> --rationale "internal, mTLS in
 node packages/cli/dist/bin.js hook install              # gate every commit
 ```
 
+Verify a fix — the exploit test must fail before the patch and pass after it:
+
+```bash
+node packages/cli/dist/bin.js scan --json                                   # pick a finding id
+PROOFGATE_LLM=ollama node packages/cli/dist/bin.js fix <finding-id> --explain
+node packages/cli/dist/bin.js fix <finding-id> --apply                       # only ever applies a verified patch
+```
+
+With no provider configured (`PROOFGATE_LLM` unset) `fix` reports `SKIPPED`
+instead of inventing a patch; set `PROOFGATE_LLM=ollama` for a local model or
+`PROOFGATE_LLM=gemini` with `GEMINI_API_KEY`.
+
 ## Packages
 
 | Package | Purpose |
@@ -68,8 +80,8 @@ node packages/cli/dist/bin.js hook install              # gate every commit
 | `@proofgate/types` | Frozen shared contracts (IR, findings, decisions, verification, events) + zod schemas |
 | `@proofgate/core` | Offline analysis engine: TypeScript Compiler API, CFG, taint, summaries, ten rules, reporters, AST cache, decision memory |
 | `@proofgate/console` | Dependency-free local web UI over the engine |
-| `@proofgate/verifier` | Sandbox `FAIL -> PATCH -> PASS` verification + bounded advisory AI *(milestone 5)* |
-| `proofgate` (CLI) | `npx proofgate` commands and the pre-commit hook *(milestone 4)* |
+| `@proofgate/verifier` | Sandbox `FAIL -> PATCH -> PASS` verification + bounded advisory AI |
+| `proofgate` (CLI) | `npx proofgate` commands, the pre-commit hook and `fix` |
 
 ## How the engine works
 

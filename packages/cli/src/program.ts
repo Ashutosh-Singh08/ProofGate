@@ -1,6 +1,7 @@
 import { Command, CommanderError } from 'commander';
 import { runDecide } from './commands/decide';
 import { runDecisions } from './commands/decisions';
+import { runFix } from './commands/fix';
 import { runHook } from './commands/hook';
 import { runInit } from './commands/init';
 import { runPullDecisions } from './commands/pull-decisions';
@@ -82,6 +83,55 @@ export function createProgram(deps: CliDeps, state: { exitCode: number; cleanup:
           noDecisions: options.decisions === false,
           failOn,
         }).exitCode;
+      },
+    );
+
+  program
+    .command('fix')
+    .description('prove a fix for one finding (FAIL -> PATCH -> PASS) and write the patch')
+    .argument('<finding-id>', 'finding id or a unique suffix, from `proofgate scan --json`')
+    .option('--provider <kind>', 'disabled | ollama | gemini (default: $PROOFGATE_LLM or disabled)')
+    .option('--model <name>', 'model name for the provider')
+    .option('--apply', 'apply the accepted patch to the working tree')
+    .option('--out <file>', 'write the accepted patch here instead of .proofgate/verify/')
+    .option('--staged', 'verify on top of the staged diff rather than HEAD')
+    .option('--retries <n>', 'extra attempts after the first one (default 2)', (value) => Number(value))
+    .option('--timeout <ms>', 'per-command timeout in milliseconds (default 15000)', (value) => Number(value))
+    .option('--no-link-node-modules', 'do not link node_modules into the sandbox')
+    .option('--keep-sandbox', 'keep the sandbox directory for debugging')
+    .option('--explain', 'also print the bounded AI advisory (it can never change the gate)')
+    .option('--json', 'print the verification result as JSON')
+    .action(
+      async (
+        findingId: string,
+        options: {
+          provider?: string;
+          model?: string;
+          apply?: boolean;
+          out?: string;
+          staged?: boolean;
+          retries?: number;
+          timeout?: number;
+          linkNodeModules?: boolean;
+          keepSandbox?: boolean;
+          explain?: boolean;
+          json?: boolean;
+        },
+      ) => {
+        const result = await runFix(deps, findingId, {
+          provider: options.provider,
+          model: options.model,
+          apply: options.apply,
+          out: options.out,
+          staged: options.staged,
+          retries: options.retries,
+          timeout: options.timeout,
+          noLinkNodeModules: options.linkNodeModules === false,
+          keepSandbox: options.keepSandbox,
+          explain: options.explain,
+          json: options.json,
+        });
+        state.exitCode = result.exitCode;
       },
     );
 

@@ -32,6 +32,7 @@ const GITIGNORE_BLOCK = [
   '.proofgate/cache.json',
   '.proofgate/cache.json.*.tmp',
   '.proofgate/worktrees/',
+  '.proofgate/verify/',
   '.proofgate/tmp/',
   '.proofgate/decisions.json.*.tmp',
   '',
