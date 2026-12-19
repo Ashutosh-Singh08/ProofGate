@@ -1,0 +1,26 @@
+{
+  "name": "proofgate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate CLI — npx proofgate",
+  "bin": {
+    "proofgate": "dist/bin.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@proofgate/core": "workspace:*",
+    "@proofgate/types": "workspace:*",
+    "@proofgate/verifier": "workspace:*",
+    "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2"
+  }
+}

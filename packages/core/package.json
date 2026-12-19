@@ -1,0 +1,22 @@
+{
+  "name": "@proofgate/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate offline analysis engine (TypeScript Compiler API, CFG + taint).",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run",
+    "test:resilience": "vitest run --config vitest.resilience.config.ts"
+  },
+  "dependencies": {
+    "@proofgate/types": "workspace:*",
+    "typescript": "^5.7.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2"
+  }
+}

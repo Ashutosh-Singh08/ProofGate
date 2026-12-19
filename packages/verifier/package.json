@@ -1,0 +1,21 @@
+{
+  "name": "@proofgate/verifier",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate sandbox verification (FAIL -> PATCH -> PASS) and bounded advisory AI.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@proofgate/core": "workspace:*",
+    "@proofgate/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2"
+  }
+}

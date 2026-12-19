@@ -1,0 +1,23 @@
+{
+  "name": "proofgate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate — deterministic context-aware security gate & exploit-verified remediation platform",
+  "packageManager": "pnpm@10.15.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -b packages/types packages/core packages/verifier packages/cli",
+    "typecheck": "pnpm build && pnpm -r run typecheck",
+    "test": "pnpm build && pnpm -r run test",
+    "test:resilience": "pnpm build && pnpm --filter @proofgate/core run test:resilience",
+    "clean": "tsc -b --clean packages/types packages/core packages/verifier packages/cli && rimraf coverage"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

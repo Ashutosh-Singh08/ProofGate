@@ -1,0 +1,41 @@
+version: '3.9'
+
+# Local infrastructure for the Cloud / PR plane (milestone 7+).
+# Milestones 1-5 (local engine, CLI, verifier) do NOT need this to be running.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: proofgate-postgres
+    environment:
+      POSTGRES_USER: proofgate
+      POSTGRES_PASSWORD: proofgate
+      POSTGRES_DB: proofgate
+      TZ: UTC
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U proofgate -d proofgate']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: proofgate-redis
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  redisdata:
