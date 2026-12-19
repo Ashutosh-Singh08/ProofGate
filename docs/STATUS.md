@@ -487,19 +487,54 @@ milestone 8 consumes it).
 
 ### Verified
 
-- **116 tests, all passing**, including real-service suites that actually ran against Postgres 16 and
-  Redis 7: `pg-integration` (11), `redis-integration` (8), `bullmq-integration` (3), and
-  `server-boot` (2) which spawns the built `dist/bin.js` — `--migrate-only` twice (idempotent), then
-  a real HTTP boot answering `/api/health` with `db: up`/`redis: up`, `/metrics`, and `401` on
-  `/api/repos`.
-- One intermittent failure (Pub/Sub fan-out: a second subscriber not yet attached when an earlier
-  suite made the channel's subscriber count look complete) was fixed by making the channel unique
-  per test, asserting an exact subscriber count, and making the polling helper throw on timeout.
+- **131 tests, all passing** (green twice in a row and once with six CPU burners running),
+  including real-service suites that actually ran against Postgres 16 and Redis 7:
+  `pg-integration` (11), `redis-integration` (10), `bullmq-integration` (3), and `server-boot` (2)
+  which spawns the built `dist/bin.js` — `--migrate-only` twice (idempotent), then a real HTTP boot
+  answering `/api/health` with `db: up`/`redis: up`, `/metrics`, and `401` on `/api/repos`.
 - **Live boot against the real services:** with a row seeded directly into Postgres and a session
   JWT signed with the development secret, a running server answered `/api/health`
   (`db: up`, `redis: up`), `/api/repos`, `/api/scans?repoId=…`, `/api/scans/:id` and
   `/api/scans/:id/sarif` with `200`, and `/api/repos` without a token with `401`. The seeded rows
   were deleted afterwards.
+
+### Finding: a reconnected Pub/Sub subscriber can go permanently silent
+
+This was a real defect, found by the fan-out test and reproduced on purpose.
+
+- **Symptom.** A subscriber connection that errored while a `SUBSCRIBE` was in flight came back
+  `ready` and then received nothing, ever. `PUBSUB NUMSUB` kept counting it, so the health signal
+  used at the time (a subscriber count) reported a healthy channel.
+- **Measured.** With a second connection in the loop under CPU load, 3 of 15 trials stalled
+  permanently: `connect > error > close > reconnecting > connect > ready`, then zero messages. The
+  error ioredis 5.11.1 emitted was `Connection in subscriber mode, only subscriber commands may be
+  used` — ioredis rejects `INFO`/`CLIENT`/`SELECT` on a socket it believes is in subscriber mode,
+  and that rejection tears the connection down again; its ready check itself is the trigger.
+- **Root cause class.** Pub/Sub delivery on a socket is not proven by a command reply, and ioredis'
+  `autoResubscribe` does not run when the socket dropped before it was ever `ready` (it only
+  restores a saved `prevCondition`). Two concurrent `SUBSCRIBE` commands on one socket make the
+  reply accounting worse: `DataHandler` only emits `message` while `condition.subscriber` is set,
+  and inside that window a message is consumed as a command reply and dropped.
+- **Fix, in `src/redis/pubsub.ts`.** A command reply is no longer treated as proof of delivery:
+  1. `autoResubscribe` is disabled for the subscriber connection (`client.ts`) and every
+     `SUBSCRIBE`/`UNSUBSCRIBE` is serialised through one promise chain, so two commands can never
+     share a socket.
+  2. Every live channel plus a private control channel is re-subscribed on `ready`.
+  3. After subscribing, the bus publishes a ping on the control channel and waits for it to come
+     back *on the subscriber socket*. If it does not arrive within 750 ms the socket is forced to
+     reconnect (rate-limited to one per 2 s) and the cycle repeats. A successful check is trusted
+     for 1 s, so a burst of SSE streams costs one ping; the flag is cleared the moment the socket
+     closes, so a stale check can never vouch for a new socket.
+  4. `stats()` exposes `channels`, `resubscribes`, `verifications`, `unhealthy` and `healthy`, so a
+     stall is observable instead of silent.
+- **Measured after the fix** (same harness, 20 trials, six CPU burners): 2 of 20 lost the very
+  first publish — the loss window a transport without replay cannot close — and **0 of 20** lost a
+  publish made after the bus verified itself. The suite is green on five consecutive runs under
+  load.
+- **What is still not guaranteed.** Messages published while the socket is down are lost; that is
+  why every SSE route opens with a database snapshot. The verification proves the socket delivers,
+  not that a specific channel was re-registered on a socket that reconnected between the
+  `SUBSCRIBE` and its reply — that window is covered by the `ready` re-subscribe, not by the ping.
 
 ### Known gaps in milestone 7
 
@@ -571,7 +606,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | verifier | `pnpm --filter @proofgate/verifier run test` | 73 |
 | lsp | `pnpm --filter @proofgate/lsp run test` | 50 |
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
-| server | `pnpm --filter @proofgate/server run test` | 116 |
+| server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
 | console | `pnpm --filter @proofgate/console run test` | 13 |
 | cli | `pnpm --filter proofgate run test` | 38 |

@@ -48,10 +48,25 @@ export interface PolicyCache {
 
 export type EventHandler = (event: SSEProgressEvent) => void;
 
+export interface EventBusStats {
+  /** Channels with at least one handler right now. */
+  channels: number;
+  /** How many times the bus re-issued SUBSCRIBE after a reconnect. */
+  resubscribes: number;
+  /** How many round-trip delivery checks the bus has run. */
+  verifications: number;
+  /** How many of those checks did not come back, i.e. a dead delivery path. */
+  unhealthy: number;
+  /** Outcome of the most recent round-trip check; `null` before the first one. */
+  healthy: boolean | null;
+}
+
 export interface EventBus {
   publish(channel: string, event: SSEProgressEvent): Promise<void>;
   /** Resolves with an unsubscribe function. */
   subscribe(channel: string, handler: EventHandler): Promise<() => Promise<void>>;
+  /** Optional observability; implemented by the Redis bus, absent on the in-memory one. */
+  stats?(): EventBusStats;
   close(): Promise<void>;
 }
 

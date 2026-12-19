@@ -17,8 +17,11 @@ export function createRedisConnections(url: string, logger?: Logger): RedisConne
     lazyConnect: false,
   };
 
+  // `autoResubscribe` is off for the subscriber connection: `pubsub.ts` owns
+  // re-subscription and serialises its commands, and two concurrent SUBSCRIBE
+  // commands on one socket are how delivery silently breaks after a reconnect.
   const client = new Redis(url, options);
-  const subscriber = new Redis(url, options);
+  const subscriber = new Redis(url, { ...options, autoResubscribe: false });
 
   client.on('error', (error) => logger?.warn({ err: error }, 'redis command connection error'));
   subscriber.on('error', (error) => logger?.warn({ err: error }, 'redis subscriber connection error'));

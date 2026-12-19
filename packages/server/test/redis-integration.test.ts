@@ -4,6 +4,7 @@ import Redis from 'ioredis';
 import { createLogger } from '../src/logger';
 import { createRedisServices, type RedisServices } from '../src/redis';
 import { createRedisConnections } from '../src/redis/client';
+import { createRedisEventBus } from '../src/redis/pubsub';
 import type { SSEProgressEvent } from '@proofgate/types';
 
 const REDIS_URL = process.env.PROOFGATE_TEST_REDIS_URL ?? 'redis://127.0.0.1:6379';
@@ -21,6 +22,11 @@ async function waitFor(condition: () => boolean, timeoutMs = 5_000): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`condition was still false after ${timeoutMs} ms`);
+}
+
+/** Handlers receive parsed JSON, so compare by value, never by reference. */
+function has(list: SSEProgressEvent[], event: SSEProgressEvent): boolean {
+  return list.some((item) => JSON.stringify(item) === JSON.stringify(event));
 }
 
 async function probe(): Promise<boolean> {
@@ -198,10 +204,6 @@ describe.skipIf(!available)('Redis integration (real server)', () => {
   });
 
   it('fans a published event out to every subscriber', async () => {
-    // The channel is unique to this test: a prefix collision with another suite
-    // (same pid + same millisecond) once made NUMSUB report two subscribers
-    // before this test's second connection had subscribed, and the publish was
-    // delivered to only one handler.
     const channel = `${key('channel:scan')}:${randomUUID()}`;
     const other = createRedisServices({ url: REDIS_URL, logger });
 
@@ -211,28 +213,24 @@ describe.skipIf(!available)('Redis integration (real server)', () => {
     const unsubscribeA = await redis.events.subscribe(channel, (event) => receivedA.push(event));
     const unsubscribeB = await other.events.subscribe(channel, (event) => receivedB.push(event));
 
-    // Wait until the server itself reports two subscribers on the channel. The
-    // reply is [channel, count] (sometimes nested), so the count is read from
-    // the reply itself instead of by scraping digits out of the channel name.
-    const deadline = Date.now() + 5_000;
-    let subscribers = 0;
+    /**
+     * Wait until both buses have proven their subscriber socket delivers.
+     *
+     * This is the invariant the bus actually guarantees. It does not claim
+     * that the first publish after `SUBSCRIBE` always arrives: measured on a
+     * loaded box, a subscriber connection that failed its ready check while a
+     * subscription was in flight came back `ready` and then received nothing,
+     * while `PUBSUB NUMSUB` still counted it. `src/redis/pubsub.ts` detects
+     * exactly that with a round-trip ping and reconnects, so the test waits for
+     * the round trip instead of for a command reply.
+     */
+    const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
-      const reply = (await raw.pubsub('NUMSUB', channel)) as unknown;
-      const flat = Array.isArray(reply) ? (reply as unknown[]).flat() : [];
-      const numbers = flat
-        .filter((entry): entry is string | number => typeof entry === 'number' || (typeof entry === 'string' && /^\d+$/u.test(entry)))
-        .map(Number);
-      subscribers = numbers.length > 0 ? numbers[numbers.length - 1]! : 0;
-      if (subscribers >= 2) break;
+      if (redis.events.stats?.().healthy === true && other.events.stats?.().healthy === true) break;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    // Exactly two: anything more means another suite is on this channel and the
-    // readiness signal below would be meaningless.
-    expect(subscribers).toBe(2);
-
-    // Both SUBSCRIBE replies have been processed; give the handler
-    // registration a moment to settle before publishing.
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(redis.events.stats?.().healthy).toBe(true);
+    expect(other.events.stats?.().healthy).toBe(true);
 
     const event: SSEProgressEvent = {
       scanId: 'scan-1',
@@ -242,21 +240,63 @@ describe.skipIf(!available)('Redis integration (real server)', () => {
       ts: new Date().toISOString(),
     };
     await redis.events.publish(channel, event);
+    await waitFor(() => has(receivedA, event) && has(receivedB, event), 5_000);
 
-    await waitFor(() => receivedA.length >= 1 && receivedB.length >= 1);
-
+    // Fan-out: the same event on both sides, nothing delivered twice.
     expect(receivedA).toEqual([event]);
     expect(receivedB).toEqual([event]);
 
     await unsubscribeA();
-    await redis.events.publish(channel, { ...event, phase: 'done', progress: 100, message: 'done' });
-    await waitFor(() => receivedB.length >= 2);
+    const beforeA = receivedA.length;
+    const done: SSEProgressEvent = { ...event, phase: 'done', progress: 100, message: 'done' };
+    await redis.events.publish(channel, done);
+    await waitFor(() => has(receivedB, done), 5_000);
 
-    expect(receivedA).toHaveLength(1);
-    expect(receivedB).toHaveLength(2);
-    expect(receivedB[1]?.phase).toBe('done');
+    // Unsubscribed A must not receive anything new; B still does.
+    expect(receivedA.length).toBe(beforeA);
+    expect(receivedB).toEqual([event, done]);
 
     await unsubscribeB();
     await other.close();
+  }, 60_000);
+
+  it('recovers after the subscriber connection drops', async () => {
+    const channel = `${key('channel:reconnect')}:${randomUUID()}`;
+    const other = createRedisServices({ url: REDIS_URL, logger });
+    const received: SSEProgressEvent[] = [];
+
+    await other.events.subscribe(channel, (event) => received.push(event));
+    await waitFor(() => other.events.stats?.().healthy === true, 20_000);
+    const resubscribesBefore = other.events.stats?.().resubscribes ?? 0;
+
+    // Drop the socket. The bus must re-subscribe on `ready` and prove the new
+    // socket delivers, otherwise this connection would never receive anything.
+    other.connections.subscriber.disconnect(true);
+    await waitFor(() => (other.events.stats?.().resubscribes ?? 0) > resubscribesBefore, 20_000);
+    await waitFor(() => other.events.stats?.().healthy === true, 20_000);
+
+    const event: SSEProgressEvent = {
+      scanId: 'scan-reconnect',
+      phase: 'scanning',
+      progress: 10,
+      message: 'after reconnect',
+      ts: new Date().toISOString(),
+    };
+    await other.events.publish(channel, event);
+    await waitFor(() => has(received, event), 5_000);
+
+    expect(received).toEqual([event]);
+    await other.close();
+  }, 60_000);
+
+  it('surfaces an error instead of registering a handler that can never fire', async () => {
+    const connections = createRedisConnections(REDIS_URL, logger);
+    const bus = createRedisEventBus(connections.client, connections.subscriber);
+    connections.subscriber.disconnect(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    await expect(bus.subscribe('pg:test:never', () => undefined)).rejects.toBeTruthy();
+    expect(bus.stats?.().channels).toBe(0);
+    await connections.close();
   }, 30_000);
 });
