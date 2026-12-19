@@ -308,8 +308,18 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   and the context budget (which files were analysed and why).
 - `POST /api/scan` runs `analyze()`; `POST /api/report` re-runs the scan and returns SARIF 2.1.0 or
   the idempotent PR-comment Markdown (the UI offers "Download SARIF" and "Copy PR comment").
-- 13 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF, Markdown,
-  bad input, method rejection).
+- `GET /api/browse?path=<dir>` lists the **sub-directories** of a folder (files are not listed,
+  nothing is read), so the Repository field no longer needs a hand-pasted path: the **Browse…**
+  button opens a dialog that navigates the filesystem — click a folder to enter it, `↑ Up`, a
+  path box with `Go`/Enter, `Use this folder` to put the choice into the field, `Esc`/Cancel to
+  leave it untouched. It starts at the current Repository value, reaches anywhere this machine can
+  read (the console is localhost-only and already scans any directory), and caps a listing at 500
+  entries with `truncated` reported. A path that is a file answers `400`, a missing one `404`, an
+  unreadable one `403` — the error is shown in the dialog and the typed path is kept for editing.
+- 24 tests: 18 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+  Markdown, bad input, method rejection, and the browse endpoint) plus 6 client tests that run the
+  real `public/app.js` in a `vm` with a minimal DOM stub against a real server (open, navigate, up,
+  typed path, bad path, select, Esc/Cancel).
 
 ```bash
 pnpm build
@@ -317,7 +327,9 @@ node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
 ```
 
 Known limits: scanning is synchronous (a slow repository blocks the request), and the
-console has no authentication — it must stay on localhost. The Next.js + React Flow
+console has no authentication — it must stay on localhost. The folder browser was verified
+through the endpoint and the vm-based client test; it has **not** been clicked in a real
+browser here, so layout, focus order and scroll behaviour are unverified. The Next.js + React Flow
 dashboard from the PRD remains milestone 8.
 
 ## Milestone 10 — benchmarks at scale, adversarial evaluation, load test ✅
@@ -608,7 +620,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 13 |
+| console | `pnpm --filter @proofgate/console run test` | 24 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

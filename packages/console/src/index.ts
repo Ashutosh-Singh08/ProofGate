@@ -6,5 +6,5 @@
  * context budget can be inspected interactively while the engine is built.
  */
 
-export { createConsoleServer, startConsole } from './server';
-export type { ConsoleOptions, ScanRequest, StartedConsole } from './server';
+export { createConsoleServer, listDirectories, startConsole } from './server';
+export type { BrowseEntry, BrowseResponse, ConsoleOptions, ScanRequest, StartedConsole } from './server';

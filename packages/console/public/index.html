@@ -17,10 +17,13 @@
       </div>
 
       <form class="scan-controls" id="scan-form">
-        <label class="field">
-          <span>Repository</span>
-          <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
-        </label>
+        <div class="field">
+          <label for="root-dir">Repository</label>
+          <div class="field-row">
+            <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
+            <button type="button" id="browse-button">Browse&hellip;</button>
+          </div>
+        </div>
         <label class="field narrow">
           <span>Mode</span>
           <select id="mode" name="mode">
@@ -54,6 +57,29 @@
         <p class="empty">Select a finding to see its attack path.</p>
       </section>
     </main>
+
+    <div class="modal" id="browse-modal" hidden role="dialog" aria-modal="true" aria-labelledby="browse-title">
+      <div class="modal-card">
+        <header class="modal-head">
+          <h2 id="browse-title">Choose a folder to scan</h2>
+          <button type="button" class="ghost" id="browse-close" aria-label="Close the folder browser">&times;</button>
+        </header>
+
+        <div class="modal-toolbar">
+          <button type="button" class="ghost" id="browse-up" disabled>&uarr; Up</button>
+          <input id="browse-path" type="text" spellcheck="false" autocomplete="off" aria-label="Folder path" />
+          <button type="button" class="ghost" id="browse-go">Go</button>
+        </div>
+
+        <p class="modal-status" id="browse-status" hidden></p>
+        <ul class="browse-list" id="browse-list"></ul>
+
+        <footer class="modal-foot">
+          <button type="button" class="ghost" id="browse-cancel">Cancel</button>
+          <button type="button" id="browse-select">Use this folder</button>
+        </footer>
+      </div>
+    </div>
 
     <footer class="footer">
       <span id="engine-info" class="muted">ProofGate engine &middot; local console</span>

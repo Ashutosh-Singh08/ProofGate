@@ -486,6 +486,104 @@
     }
   }
 
+  /* ------------------------------------------------------------- browser */
+
+  const browse = { path: null, parent: null, open: false, request: 0 };
+
+  function setBrowseStatus(message, isError) {
+    const status = document.getElementById('browse-status');
+    if (!message) {
+      status.hidden = true;
+      clear(status);
+      return;
+    }
+    status.hidden = false;
+    status.className = isError ? 'modal-status error' : 'modal-status';
+    status.textContent = message;
+  }
+
+  /** Loads the sub-folders of `target` and renders them. */
+  async function loadBrowser(target) {
+    const list = document.getElementById('browse-list');
+    const up = document.getElementById('browse-up');
+    const pathInput = document.getElementById('browse-path');
+    if (!target) {
+      setBrowseStatus('enter a folder path', true);
+      return;
+    }
+
+    const ticket = ++browse.request;
+    setBrowseStatus('loading…', false);
+    clear(list);
+
+    try {
+      const response = await fetch(`/api/browse?path=${encodeURIComponent(target)}`);
+      const body = await response.json();
+      if (ticket !== browse.request) return; // a newer request superseded this one
+      if (!response.ok) throw new Error(body.error || `browse failed (${response.status})`);
+
+      browse.path = body.path;
+      browse.parent = body.parent;
+      pathInput.value = body.path;
+      up.disabled = body.parent === null;
+
+      for (const entry of body.directories) {
+        list.append(
+          el('li', {}, [
+            el('button', {
+              class: 'browse-entry',
+              type: 'button',
+              text: entry.name,
+              title: entry.path,
+              onClick: () => {
+                void loadBrowser(entry.path);
+              },
+            }),
+          ]),
+        );
+      }
+
+      const count = body.directories.length;
+      if (count === 0) {
+        setBrowseStatus('no sub-folders here', false);
+      } else {
+        setBrowseStatus(
+          `${count} folder${count === 1 ? '' : 's'}${body.truncated ? ' (listing truncated)' : ''}`,
+          false,
+        );
+      }
+    } catch (error) {
+      if (ticket !== browse.request) return;
+      // Keep the typed path so it can be corrected instead of being thrown away.
+      setBrowseStatus(error.message, true);
+    }
+  }
+
+  function openBrowser() {
+    const modal = document.getElementById('browse-modal');
+    const current = document.getElementById('root-dir').value.trim();
+    modal.hidden = false;
+    browse.open = true;
+    void loadBrowser(current || state.meta?.defaultRoot || '');
+    document.getElementById('browse-path').focus();
+  }
+
+  function closeBrowser() {
+    document.getElementById('browse-modal').hidden = true;
+    browse.open = false;
+    document.getElementById('browse-button').focus();
+  }
+
+  function useCurrentFolder() {
+    if (!browse.path) {
+      setBrowseStatus('open a folder first', true);
+      return;
+    }
+    document.getElementById('root-dir').value = browse.path;
+    closeBrowser();
+    setStatus(`folder set to ${browse.path} — press Scan`, false);
+  }
+
   async function handleScan(event) {
     event.preventDefault();
     const button = document.getElementById('scan-button');
@@ -527,6 +625,28 @@
     document.getElementById('download').addEventListener('click', downloadJson);
     document.getElementById('download-sarif').addEventListener('click', downloadSarif);
     document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);
+
+    document.getElementById('browse-button').addEventListener('click', openBrowser);
+    document.getElementById('browse-close').addEventListener('click', closeBrowser);
+    document.getElementById('browse-cancel').addEventListener('click', closeBrowser);
+    document.getElementById('browse-select').addEventListener('click', useCurrentFolder);
+    document.getElementById('browse-up').addEventListener('click', () => {
+      if (browse.parent) void loadBrowser(browse.parent);
+    });
+    document.getElementById('browse-go').addEventListener('click', () => {
+      void loadBrowser(document.getElementById('browse-path').value.trim());
+    });
+    document.getElementById('browse-path').addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      void loadBrowser(document.getElementById('browse-path').value.trim());
+    });
+    document.getElementById('browse-modal').addEventListener('click', (event) => {
+      if (event.target.id === 'browse-modal') closeBrowser();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && browse.open) closeBrowser();
+    });
 
     try {
       state.meta = await loadMeta();

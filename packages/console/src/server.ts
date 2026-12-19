@@ -63,6 +63,52 @@ function resolveInside(baseDir: string, requestPath: string): string | null {
   return absolute;
 }
 
+/** One entry of a directory listing served by `GET /api/browse`. */
+export interface BrowseEntry {
+  name: string;
+  path: string;
+}
+
+export interface BrowseResponse {
+  /** Absolute path of the directory that was listed. */
+  path: string;
+  /** Absolute path of its parent, or `null` for a filesystem root. */
+  parent: string | null;
+  /** Sub-directories only, sorted case-insensitively by name. */
+  directories: BrowseEntry[];
+  /** True when the listing was cut off at `MAX_BROWSE_ENTRIES`. */
+  truncated: boolean;
+}
+
+/** A directory with thousands of sub-folders must not stall the browser. */
+const MAX_BROWSE_ENTRIES = 500;
+
+/**
+ * List the sub-directories of `target`.
+ *
+ * Files are deliberately not listed: the console only ever needs a directory
+ * to scan, and a folder-only listing keeps the picker readable.
+ */
+export function listDirectories(target: string): BrowseResponse {
+  const absolute = path.resolve(target);
+  const parentDir = path.dirname(absolute);
+
+  const entries = fs.readdirSync(absolute, { withFileTypes: true });
+  const directories: BrowseEntry[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    directories.push({ name: entry.name, path: path.join(absolute, entry.name) });
+  }
+  directories.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
+  return {
+    path: absolute,
+    parent: parentDir === absolute ? null : parentDir,
+    directories: directories.slice(0, MAX_BROWSE_ENTRIES),
+    truncated: directories.length > MAX_BROWSE_ENTRIES,
+  };
+}
+
 export interface ScanRequest {
   rootDir: string;
   mode?: ScanMode;
@@ -104,6 +150,29 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
           description: rule.description,
         })),
       });
+      return;
+    }
+
+    if (request.method === 'GET' && route === '/api/browse') {
+      const requested = url.searchParams.get('path');
+      const target = requested && requested.length > 0 ? requested : defaultRoot;
+      const absolute = path.resolve(target);
+
+      if (!fs.existsSync(absolute)) {
+        sendJson(response, 404, { error: `not found: ${absolute}` });
+        return;
+      }
+      if (!fs.statSync(absolute).isDirectory()) {
+        sendJson(response, 400, { error: `not a directory: ${absolute}` });
+        return;
+      }
+
+      try {
+        sendJson(response, 200, listDirectories(absolute));
+      } catch {
+        // Permission denied and friends: say so instead of pretending it is empty.
+        sendJson(response, 403, { error: `cannot read directory: ${absolute}` });
+      }
       return;
     }
 

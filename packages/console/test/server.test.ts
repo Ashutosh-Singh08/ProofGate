@@ -1,6 +1,8 @@
 import http from 'node:http';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
 import { startConsole, type StartedConsole } from '../src/server';
 
 const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
@@ -175,6 +177,71 @@ describe('console server', () => {
     const { status, body } = await postJson('/api/scan', { rootDir: path.join(fixture, 'package.json') });
     expect(status).toBe(400);
     expect(body.error).toContain('not a directory');
+  });
+
+  describe('GET /api/browse', () => {
+    let tree: string;
+
+    beforeAll(() => {
+      tree = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-browse-'));
+      fs.mkdirSync(path.join(tree, 'zeta'));
+      fs.mkdirSync(path.join(tree, 'Alpha'));
+      fs.mkdirSync(path.join(tree, 'nested', 'deeper'), { recursive: true });
+      fs.writeFileSync(path.join(tree, 'a-file.txt'), 'not a directory');
+    });
+
+    afterAll(() => {
+      fs.rmSync(tree, { recursive: true, force: true });
+    });
+
+    it('lists only sub-directories, sorted case-insensitively', async () => {
+      const response = await fetch(`${started.url}/api/browse?path=${encodeURIComponent(tree)}`);
+      const body = (await response.json()) as {
+        path: string;
+        parent: string | null;
+        directories: Array<{ name: string; path: string }>;
+        truncated: boolean;
+      };
+
+      expect(response.status).toBe(200);
+      expect(body.path).toBe(path.resolve(tree));
+      expect(body.directories.map((entry) => entry.name)).toEqual(['Alpha', 'nested', 'zeta']);
+      expect(body.directories.every((entry) => entry.path.startsWith(path.resolve(tree)))).toBe(true);
+      expect(body.truncated).toBe(false);
+      expect(body.parent).toBe(path.dirname(path.resolve(tree)));
+    });
+
+    it('defaults to the configured root when no path is given', async () => {
+      const response = await fetch(`${started.url}/api/browse`);
+      const body = (await response.json()) as { path: string };
+
+      expect(response.status).toBe(200);
+      expect(body.path).toBe(path.resolve(fixture));
+    });
+
+    it('answers 400 for a file and 404 for a path that does not exist', async () => {
+      const file = await fetch(`${started.url}/api/browse?path=${encodeURIComponent(path.join(tree, 'a-file.txt'))}`);
+      expect(file.status).toBe(400);
+      expect(((await file.json()) as { error: string }).error).toContain('not a directory');
+
+      const missing = await fetch(`${started.url}/api/browse?path=${encodeURIComponent(path.join(tree, 'nope'))}`);
+      expect(missing.status).toBe(404);
+      expect(((await missing.json()) as { error: string }).error).toContain('not found');
+    });
+
+    it('refuses a method other than GET', async () => {
+      const response = await fetch(`${started.url}/api/browse`, { method: 'POST' });
+      expect(response.status).toBe(405);
+    });
+
+    it('serves the browser markup and client code', async () => {
+      const html = await (await fetch(`${started.url}/`)).text();
+      expect(html).toContain('id="browse-button"');
+      expect(html).toContain('id="browse-modal"');
+
+      const script = await (await fetch(`${started.url}/app.js`)).text();
+      expect(script).toContain('/api/browse?path=');
+    });
   });
 
   it('rejects unsupported methods', async () => {
