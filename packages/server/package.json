@@ -1,0 +1,35 @@
+{
+  "name": "@proofgate/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate PR plane: Fastify webhooks + GitHub OAuth, Postgres scans/findings/decisions, BullMQ workers, outbox relay, SSE and metrics (milestone 7).",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "proofgate-server": "dist/bin.js"
+  },
+  "files": ["dist", "src/db/migrations", "src/redis"],
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cors": "^10.0.1",
+    "@fastify/jwt": "^9.0.1",
+    "@proofgate/core": "workspace:*",
+    "@proofgate/types": "workspace:*",
+    "@proofgate/verifier": "workspace:*",
+    "bullmq": "^5.28.2",
+    "fastify": "^5.1.0",
+    "ioredis": "^5.4.1",
+    "pg": "^8.13.1",
+    "pino": "^9.5.0",
+    "prom-client": "^15.1.3",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10"
+  }
+}

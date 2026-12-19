@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true,
+    // Vitest runs the test files through an ESM transform, so the test project
+    // typechecks them as ES modules; that is what allows the integration suites
+    // to probe their backing services with a top-level `await`.
+    "module": "ESNext",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}
