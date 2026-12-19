@@ -48,9 +48,12 @@ const SKIP_DIRS = new Set([
   '.cache',
   '.proofgate',
 ]);
-const SKIP_FILES = new Set(['.DS_Store']);
+const SKIP_FILES = new Set(['.DS_Store', '.git']);
 
 function shouldSkipFile(name) {
+  // `.git` must be skipped even when it is a *file*: inside a linked git
+  // worktree `.git` is a pointer to the original repository, and copying it
+  // would make the exported folder silently operate on the source repo.
   return SKIP_FILES.has(name) || name.endsWith('.tsbuildinfo');
 }
 
