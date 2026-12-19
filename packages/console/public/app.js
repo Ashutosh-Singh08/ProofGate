@@ -1,0 +1,467 @@
+/* ProofGate console — dependency-free client. No build step, no external requests. */
+(() => {
+  'use strict';
+
+  const state = {
+    meta: null,
+    result: null,
+    selectedId: null,
+    selectedStep: null,
+    filters: {
+      severity: 'ALL',
+      gate: 'ALL',
+      search: '',
+      rules: new Set(),
+    },
+  };
+
+  /* ------------------------------------------------------------ helpers */
+
+  function el(tag, props = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key === 'text') node.textContent = String(value);
+      else if (key.startsWith('on') && typeof value === 'function') {
+        node.addEventListener(key.slice(2).toLowerCase(), value);
+      } else if (key === 'hidden') {
+        node.hidden = Boolean(value);
+      } else {
+        node.setAttribute(key, String(value));
+      }
+    }
+    const list = Array.isArray(children) ? children : [children];
+    for (const child of list) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function badge(text, kind) {
+    return el('span', { class: `badge ${kind}`, text });
+  }
+
+  function setStatus(message, isError) {
+    const status = document.getElementById('status');
+    if (!message) {
+      status.hidden = true;
+      clear(status);
+      return;
+    }
+    status.hidden = false;
+    status.className = isError ? 'status error' : 'status';
+    status.textContent = message;
+  }
+
+  /* --------------------------------------------------------------- data */
+
+  async function loadMeta() {
+    const response = await fetch('/api/meta');
+    if (!response.ok) throw new Error(`meta request failed (${response.status})`);
+    return response.json();
+  }
+
+  async function runScan(payload) {
+    const response = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || `scan failed (${response.status})`);
+    return body.result;
+  }
+
+  /* ------------------------------------------------------------ rendering */
+
+  function renderQuickPicks() {
+    const container = document.getElementById('quick-picks');
+    const list = document.getElementById('fixture-list');
+    clear(list);
+    const fixtures = state.meta?.fixtures ?? [];
+    if (fixtures.length === 0) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    for (const fixture of fixtures) {
+      list.append(
+        el('button', {
+          class: 'chip',
+          type: 'button',
+          text: shortenPath(fixture),
+          title: fixture,
+          onClick: () => {
+            document.getElementById('root-dir').value = fixture;
+            document.getElementById('scan-form').requestSubmit();
+          },
+        }),
+      );
+    }
+  }
+
+  function shortenPath(value) {
+    const parts = String(value).split(/[\\/]/).filter(Boolean);
+    return parts.slice(-2).join('/');
+  }
+
+  function renderSummary() {
+    const container = document.getElementById('summary');
+    const result = state.result;
+    container.hidden = false;
+    clear(container);
+
+    container.append(
+      el('div', { class: `gate ${result.gateStatus}` }, [
+        el('div', { class: 'gate-status', text: result.gateStatus }),
+        el('div', { class: 'gate-reason', text: result.gateReason }),
+      ]),
+      card('Findings', String(result.findings.length)),
+      card('Blocking', String(result.counts.block)),
+      card('Warnings', String(result.counts.warn)),
+      card('Duration', `${result.durationMs} ms`),
+      card('Files read', `${result.filesRead} / ${result.filesTotal}`),
+      card('Routes scanned', String(result.routesScanned ?? 0)),
+      card('Context cap', `${result.contextTrace.length} files`),
+    );
+  }
+
+  function card(label, value) {
+    return el('div', { class: 'card' }, [
+      el('div', { class: 'label', text: label }),
+      el('div', { class: 'value', text: value }),
+    ]);
+  }
+
+  function renderFilters() {
+    const container = document.getElementById('filters');
+    clear(container);
+    const rules = state.meta?.rules ?? [];
+
+    const severitySelect = el('select', { id: 'filter-severity' }, [
+      el('option', { value: 'ALL', text: 'all severities' }),
+      ...['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].map((severity) =>
+        el('option', { value: severity, text: severity }),
+      ),
+    ]);
+    severitySelect.value = state.filters.severity;
+    severitySelect.addEventListener('change', () => {
+      state.filters.severity = severitySelect.value;
+      renderFindings();
+    });
+
+    const gateSelect = el('select', { id: 'filter-gate' }, [
+      el('option', { value: 'ALL', text: 'all gate actions' }),
+      ...['BLOCK', 'WARN', 'PASS'].map((action) => el('option', { value: action, text: action })),
+    ]);
+    gateSelect.value = state.filters.gate;
+    gateSelect.addEventListener('change', () => {
+      state.filters.gate = gateSelect.value;
+      renderFindings();
+    });
+
+    const search = el('input', { type: 'text', id: 'filter-search', placeholder: 'path, title, cwe…', spellcheck: 'false' });
+    search.value = state.filters.search;
+    search.addEventListener('input', () => {
+      state.filters.search = search.value.trim().toLowerCase();
+      renderFindings();
+    });
+
+    const toggles = el('div', { class: 'rule-toggles' });
+    for (const rule of rules) {
+      const checked = state.filters.rules.has(rule.id);
+      const checkbox = el('input', { type: 'checkbox' });
+      checkbox.checked = checked;
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) state.filters.rules.add(rule.id);
+        else state.filters.rules.delete(rule.id);
+        renderFilters();
+        renderFindings();
+      });
+      toggles.append(
+        el('label', { class: checked ? 'toggle' : 'toggle off', title: `${rule.cwe} — ${rule.description}` }, [
+          checkbox,
+          rule.id,
+        ]),
+      );
+    }
+
+    container.append(
+      el('div', { class: 'row' }, [
+        el('div', {}, [el('label', { for: 'filter-severity', text: 'Severity' }), severitySelect]),
+        el('div', {}, [el('label', { for: 'filter-gate', text: 'Gate action' }), gateSelect]),
+      ]),
+      el('div', {}, [el('label', { for: 'filter-search', text: 'Search' }), search]),
+      el('div', {}, [el('label', { text: 'Rules' }), toggles]),
+    );
+  }
+
+  function visibleFindings() {
+    const result = state.result;
+    if (!result) return [];
+    return result.findings.filter((finding) => {
+      if (state.filters.severity !== 'ALL' && finding.severity !== state.filters.severity) return false;
+      if (state.filters.gate !== 'ALL' && finding.gateAction !== state.filters.gate) return false;
+      if (state.filters.rules.size > 0 && !state.filters.rules.has(finding.ruleId)) return false;
+      if (state.filters.search) {
+        const haystack = `${finding.title} ${finding.filePath} ${finding.cwe} ${finding.symbolName}`.toLowerCase();
+        if (!haystack.includes(state.filters.search)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderFindings() {
+    const list = document.getElementById('findings');
+    const count = document.getElementById('findings-count');
+    clear(list);
+
+    const findings = visibleFindings();
+    count.textContent = `${findings.length} finding${findings.length === 1 ? '' : 's'}`;
+
+    if (findings.length === 0) {
+      list.append(el('li', { class: 'finding' }, [el('div', { class: 'muted', text: 'No findings match the filters.' })]));
+      return;
+    }
+
+    for (const finding of findings) {
+      const item = el(
+        'li',
+        {
+          class: finding.id === state.selectedId ? 'finding selected' : 'finding',
+          onClick: () => {
+            state.selectedId = finding.id;
+            state.selectedStep = null;
+            renderFindings();
+            renderDetail();
+          },
+        },
+        [
+          el('div', { class: 'title', text: finding.title }),
+          el('div', { class: 'meta' }, [
+            badge(finding.severity, finding.severity),
+            badge(finding.gateAction, finding.gateAction),
+            el('span', { text: finding.cwe }),
+            el('span', { text: `${finding.filePath}:${finding.startLine}` }),
+          ]),
+        ],
+      );
+      list.append(item);
+    }
+
+    if (!findings.some((finding) => finding.id === state.selectedId)) {
+      state.selectedId = findings[0].id;
+      state.selectedStep = null;
+      renderDetail();
+    }
+  }
+
+  function renderDetail() {
+    const container = document.getElementById('detail');
+    clear(container);
+
+    const finding = state.result?.findings.find((item) => item.id === state.selectedId);
+    if (!finding) {
+      container.append(el('p', { class: 'empty', text: 'Select a finding to see its attack path.' }));
+      return;
+    }
+
+    container.append(
+      el('h2', { text: finding.title }),
+      el('div', { class: 'sub' }, [
+        badge(finding.severity, finding.severity),
+        badge(finding.gateAction, finding.gateAction),
+        el('span', { class: 'loc', text: `${finding.filePath}:${finding.startLine}-${finding.endLine}` }),
+      ]),
+    );
+
+    container.append(
+      section('Finding', el('dl', { class: 'kv' }, [
+        kvRow('rule', finding.ruleId),
+        kvRow('cwe', finding.cwe),
+        kvRow('cvss', `${finding.cvssScore} — ${finding.cvssVector}`),
+        kvRow('status', finding.status),
+        kvRow('symbol', finding.symbolName),
+        kvRow('ast hash', finding.astHash),
+        kvRow('route id', finding.routeId ?? '—'),
+        kvRow('sink', finding.sinkType ?? '—'),
+      ])),
+    );
+
+    container.append(section('Attack path', renderAttackPath(finding)));
+
+    if (state.selectedStep !== null) {
+      const step = finding.attackPath[state.selectedStep];
+      if (step) {
+        container.append(
+          section(
+            `Step ${step.step} · ${step.kind}`,
+            el('dl', { class: 'kv' }, [
+              kvRow('label', step.label),
+              kvRow('detail', step.detail),
+              kvRow('location', `${step.filePath}:${step.line}`),
+              kvRow('symbol', step.symbol ?? '—'),
+            ]),
+          ),
+        );
+      }
+    }
+
+    container.append(
+      section(
+        'Evidence',
+        el('ul', { class: 'evidence' }, finding.evidence.map((item) => el('li', { text: item }))),
+      ),
+    );
+
+    container.append(section('Remediation', el('div', { class: 'remediation', text: finding.remediation })));
+
+    container.append(section('Context budget (why each file was analysed)', renderTrace(state.result.contextTrace)));
+
+    if (state.result.warnings.length > 0) {
+      container.append(
+        section(
+          'Warnings',
+          el('ul', { class: 'warnings' }, state.result.warnings.map((warning) => el('li', { text: warning }))),
+        ),
+      );
+    }
+  }
+
+  function kvRow(key, value) {
+    return [el('dt', { text: key }), el('dd', { text: String(value) })];
+  }
+
+  function section(title, body) {
+    return el('div', { class: 'section' }, [el('h3', { text: title }), body]);
+  }
+
+  function renderAttackPath(finding) {
+    const path = el('div', { class: 'path' });
+
+    finding.attackPath.forEach((step, index) => {
+      if (index > 0) path.append(el('div', { class: 'connector' }));
+
+      const node = el(
+        'div',
+        {
+          class: state.selectedStep === index ? 'step selected' : 'step',
+          'data-kind': step.kind,
+          onClick: () => {
+            state.selectedStep = state.selectedStep === index ? null : index;
+            renderDetail();
+          },
+        },
+        [
+          el('div', { class: 'kind' }, [el('span', { class: 'step-dot' }), step.kind]),
+          el('div', {}, [
+            el('div', { class: 'label', text: step.label }),
+            el('div', { class: 'detail-text', text: step.detail }),
+            el('div', { class: 'where', text: `${step.filePath}:${step.line}` }),
+          ]),
+        ],
+      );
+
+      path.append(node);
+    });
+
+    return path;
+  }
+
+  function renderTrace(trace) {
+    const table = el('table', { class: 'trace' });
+    table.append(
+      el('thead', {}, [
+        el('tr', {}, [
+          el('th', { text: 'File' }),
+          el('th', { text: 'Dir' }),
+          el('th', { text: 'Dist' }),
+          el('th', { text: 'Reason' }),
+        ]),
+      ]),
+    );
+
+    const body = el('tbody');
+    for (const item of trace) {
+      body.append(
+        el('tr', {}, [
+          el('td', { class: 'file', text: item.filePath }),
+          el('td', { class: 'dir', text: item.direction }),
+          el('td', { class: 'dir', text: String(item.distance) }),
+          el('td', { text: item.reason }),
+        ]),
+      );
+    }
+    table.append(body);
+    return table;
+  }
+
+  /* -------------------------------------------------------------- events */
+
+  function downloadJson() {
+    if (!state.result) return;
+    const blob = new Blob([JSON.stringify(state.result, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'proofgate-scan.json';
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleScan(event) {
+    event.preventDefault();
+    const button = document.getElementById('scan-button');
+    const rootDir = document.getElementById('root-dir').value.trim();
+    const mode = document.getElementById('mode').value;
+
+    button.disabled = true;
+    setStatus(`scanning ${rootDir} (${mode})…`, false);
+
+    try {
+      const result = await runScan({ rootDir, mode });
+      state.result = result;
+      state.selectedId = result.findings[0]?.id ?? null;
+      state.selectedStep = null;
+
+      document.getElementById('layout').hidden = false;
+      document.getElementById('download').disabled = false;
+      renderSummary();
+      renderFilters();
+      renderFindings();
+      renderDetail();
+      setStatus(
+        `scanned ${result.filesRead}/${result.filesTotal} files in ${result.durationMs} ms — ${result.findings.length} finding(s)`,
+        false,
+      );
+    } catch (error) {
+      setStatus(`scan failed: ${error.message}`, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function init() {
+    document.getElementById('scan-form').addEventListener('submit', handleScan);
+    document.getElementById('download').addEventListener('click', downloadJson);
+
+    try {
+      state.meta = await loadMeta();
+      document.getElementById('root-dir').value = state.meta.defaultRoot ?? '';
+      renderQuickPicks();
+      setStatus('ready — press Scan', false);
+    } catch (error) {
+      setStatus(`could not reach the engine: ${error.message}`, true);
+    }
+  }
+
+  init();
+})();

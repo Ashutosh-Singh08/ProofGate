@@ -39,6 +39,28 @@ Honest ledger of what exists today versus what the PRD plans. Nothing here is as
 - Taint through unresolved external functions is propagated as pass-through.
 - `noLib` is enabled: ProofGate resolves symbols, it does not type-check application code.
 
+## Interactive console (pulled forward from milestone 8) ✅
+
+`packages/console` — a dependency-free local web UI over the **real** engine.
+
+- Node HTTP server bound to `127.0.0.1`; the UI only renders, the engine computes.
+- Views: gate verdict + counters, filterable finding list (severity / gate action / rule / text),
+  finding detail (CWE, CVSS vector, status, AST hash), **interactive attack path**
+  (route → source → call chain → sink, click a step for its details), evidence,
+  remediation, and the context budget (which files were analysed and why).
+- `POST /api/scan` runs `analyze()` for full or staged mode; static assets are served
+  with path-traversal protection.
+- 10 server tests (health, meta, static, traversal rejection, scan, rule filter, bad input).
+
+```bash
+pnpm build
+node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
+```
+
+Known limits: scanning is synchronous (a slow repository blocks the request), and the
+console has no authentication — it must stay on localhost. The Next.js + React Flow
+dashboard from the PRD remains milestone 8.
+
 ## Not built yet
 
 | Milestone | Content |

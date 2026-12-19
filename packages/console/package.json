@@ -1,0 +1,25 @@
+{
+  "name": "@proofgate/console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate local console — a small web UI over the analysis engine.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "proofgate-console": "dist/bin.js"
+  },
+  "files": ["dist", "public"],
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "start": "node dist/bin.js"
+  },
+  "dependencies": {
+    "@proofgate/core": "workspace:*",
+    "@proofgate/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2"
+  }
+}

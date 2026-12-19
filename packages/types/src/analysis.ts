@@ -100,6 +100,8 @@ export interface ScanResult {
   durationMs: number;
   filesTotal: number;
   filesRead: number;
+  /** Routes inside the context window that were analysed. */
+  routesScanned: number;
   /** Files inside the bounded context window. */
   filesConsidered: string[];
   findings: Finding[];
@@ -120,6 +122,7 @@ export function emptyScanResult(rootDir: string, mode: ScanMode): ScanResult {
     durationMs: 0,
     filesTotal: 0,
     filesRead: 0,
+    routesScanned: 0,
     filesConsidered: [],
     findings: [],
     contextTrace: [],

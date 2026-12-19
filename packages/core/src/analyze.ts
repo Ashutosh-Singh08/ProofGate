@@ -148,6 +148,7 @@ export function analyze(options: ScanOptions): ScanResult {
     durationMs: Date.now() - started,
     filesTotal: repo.fileIRs.length,
     filesRead: plan.inContext.size,
+    routesScanned: contextRoutes.length,
     filesConsidered: [...plan.inContext].sort(),
     findings,
     contextTrace: plan.trace,

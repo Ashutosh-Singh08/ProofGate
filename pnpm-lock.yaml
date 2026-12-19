@@ -40,6 +40,19 @@ importers:
         specifier: ^22.10.2
         version: 22.20.8
 
+  packages/console:
+    dependencies:
+      '@proofgate/core':
+        specifier: workspace:*
+        version: link:../core
+      '@proofgate/types':
+        specifier: workspace:*
+        version: link:../types
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.8
+
   packages/core:
     dependencies:
       '@proofgate/types':

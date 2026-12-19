@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ProofGate console</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">PG</span>
+        <div>
+          <h1>ProofGate <span class="muted">console</span></h1>
+          <p class="tagline">Deterministic security gate &middot; exploit-verified findings</p>
+        </div>
+      </div>
+
+      <form class="scan-controls" id="scan-form">
+        <label class="field">
+          <span>Repository</span>
+          <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
+        </label>
+        <label class="field narrow">
+          <span>Mode</span>
+          <select id="mode" name="mode">
+            <option value="full">full scan</option>
+            <option value="staged">staged diff</option>
+          </select>
+        </label>
+        <button type="submit" id="scan-button">Scan</button>
+      </form>
+    </header>
+
+    <section class="quick-picks" id="quick-picks" hidden>
+      <span class="muted">Quick picks:</span>
+      <div id="fixture-list"></div>
+    </section>
+
+    <section class="status" id="status" hidden></section>
+
+    <section class="summary" id="summary" hidden></section>
+
+    <main class="layout" id="layout" hidden>
+      <aside class="sidebar">
+        <div class="filters" id="filters"></div>
+        <div class="findings-header">
+          <span id="findings-count">0 findings</span>
+        </div>
+        <ul class="findings" id="findings"></ul>
+      </aside>
+
+      <section class="detail" id="detail">
+        <p class="empty">Select a finding to see its attack path.</p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span id="engine-info" class="muted">ProofGate engine &middot; local console</span>
+      <button type="button" id="download" disabled>Download JSON</button>
+    </footer>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

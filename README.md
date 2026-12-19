@@ -22,6 +22,13 @@ const result = analyzeStagedDiff({ rootDir: process.cwd() });
 console.log(result.gateStatus, result.findings.length, `${result.durationMs}ms`);
 ```
 
+Or open the local console and click through the findings:
+
+```bash
+pnpm build
+node packages/console/dist/bin.js 4173   # http://127.0.0.1:4173
+```
+
 ## Packages
 
 | Package | Purpose |
