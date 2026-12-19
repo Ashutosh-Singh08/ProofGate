@@ -1,0 +1,77 @@
+{
+  "name": "proofgate-vscode",
+  "displayName": "ProofGate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate VS Code / Cursor extension: squiggles, gate status bar and attack-path tree (milestone 6).",
+  "main": "dist/extension.js",
+  "categories": ["Linters", "Programming Languages", "Security"],
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "activationEvents": [
+    "onLanguage:javascript",
+    "onLanguage:typescript",
+    "onLanguage:javascriptreact",
+    "onLanguage:typescriptreact",
+    "workspaceContains:.proofgate/config.json",
+    "workspaceContains:package.json"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "proofgate.scanWorkspace", "title": "Scan Workspace", "category": "ProofGate" },
+      { "command": "proofgate.verifyFix", "title": "Propose & Verify Fix", "category": "ProofGate" },
+      { "command": "proofgate.showAttackPath", "title": "Show Attack Path", "category": "ProofGate" },
+      { "command": "proofgate.restartServer", "title": "Restart Server", "category": "ProofGate" }
+    ],
+    "configuration": {
+      "title": "ProofGate",
+      "properties": {
+        "proofgate.debounceMs": {
+          "type": "number",
+          "default": 300,
+          "minimum": 0,
+          "description": "Debounce before a save triggers a scan. Scans never run on keystrokes."
+        },
+        "proofgate.provider": {
+          "type": "string",
+          "enum": ["disabled", "ollama", "gemini"],
+          "enumDescriptions": [
+            "No model: Propose & Verify Fix reports SKIPPED honestly.",
+            "Local Ollama (PROOFGATE_LLM=ollama).",
+            "Google Gemini (needs GEMINI_API_KEY)."
+          ],
+          "default": "disabled",
+          "description": "LLM provider used to synthesise candidate patches."
+        },
+        "proofgate.enabledRules": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Rule ids to run (e.g. sqli, auth). Empty runs every enabled rule."
+        }
+      }
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "proofgate.attackPath",
+          "name": "ProofGate Attack Path",
+          "contextualTitle": "ProofGate"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.95.0"
+  }
+}

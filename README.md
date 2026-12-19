@@ -81,6 +81,8 @@ instead of inventing a patch; set `PROOFGATE_LLM=ollama` for a local model or
 | `@proofgate/core` | Offline analysis engine: TypeScript Compiler API, CFG, taint, summaries, ten rules, reporters, AST cache, decision memory |
 | `@proofgate/console` | Dependency-free local web UI over the engine |
 | `@proofgate/verifier` | Sandbox `FAIL -> PATCH -> PASS` verification + bounded advisory AI |
+| `@proofgate/lsp` | Language server: debounced single-flight scans on save, diagnostics, verified-fix CodeAction |
+| `proofgate-vscode` | VS Code / Cursor extension: status bar, attack-path tree, crash watchdog |
 | `proofgate` (CLI) | `npx proofgate` commands, the pre-commit hook and `fix` |
 
 ## How the engine works

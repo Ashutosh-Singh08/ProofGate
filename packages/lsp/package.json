@@ -1,0 +1,28 @@
+{
+  "name": "@proofgate/lsp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate language server: diagnostics on save, single-flight scans, verified-fix CodeActions (milestone 6).",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "proofgate-lsp": "dist/bin.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@proofgate/core": "workspace:*",
+    "@proofgate/types": "workspace:*",
+    "@proofgate/verifier": "workspace:*",
+    "vscode-languageserver": "^9.0.1",
+    "vscode-languageserver-textdocument": "^1.0.12",
+    "vscode-uri": "^3.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2"
+  }
+}

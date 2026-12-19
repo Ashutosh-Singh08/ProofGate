@@ -8,11 +8,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -b packages/types packages/core packages/verifier packages/cli packages/console",
+    "build": "tsc -b packages/types packages/core packages/verifier packages/lsp packages/cli packages/vscode-ext packages/console",
     "typecheck": "pnpm build && pnpm -r run typecheck",
     "test": "pnpm build && pnpm -r run test",
     "test:resilience": "pnpm build && pnpm --filter @proofgate/core run test:resilience",
-    "clean": "tsc -b --clean packages/types packages/core packages/verifier packages/cli packages/console && rimraf coverage"
+    "clean": "tsc -b --clean packages/types packages/core packages/verifier packages/lsp packages/cli packages/vscode-ext packages/console && rimraf coverage"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

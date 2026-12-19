@@ -237,6 +237,65 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   patch, by design.
 
 
+## Milestone 6 — language server + VS Code extension ✅
+
+`packages/lsp` (`@proofgate/lsp`, milestone 6) and `packages/vscode-ext` (`proofgate-vscode`).
+
+### Language server (`packages/lsp`)
+
+- Real `vscode-languageserver` over stdio (`src/bin.ts`); every testable piece lives in its own
+  module (`debounce`, `single-flight`, `diagnostics`, `analysis-service`, `patch`, `bridge`,
+  `gate-status`, `protocol`) and `src/server.ts` only wires the connection.
+- **Triggers:** analysis runs on `didSave` only, behind a 300 ms debounce (configurable through
+  `initializationOptions` / `didChangeConfiguration`). The server declares
+  `TextDocumentSyncKind.None` and registers no change handler; the integration test asserts that
+  `didOpen` and a stray `didChange` publish nothing — a scan never runs on a keystroke.
+- **Single-flight:** a newer save cancels the in-flight scan; a superseded run throws
+  `SupersededError` from its progress callback and never publishes diagnostics.
+- **Diagnostics:** gate action → severity (`BLOCK` → Error, `WARN` → Warning, `PASS` → Information,
+  so decision-suppressed findings still show), rule id + CWE in the message, evidence attached as
+  `relatedInformation`, code = finding id so CodeActions can map back.
+- **Requests/notifications:** `proofgate/gateStatus`, `proofgate/latestFindings`,
+  `proofgate/scanWorkspace`, `proofgate/verifyFix`, `proofgate/verificationProgress`.
+- **CodeAction "Propose & Verify Fix":** drives `@proofgate/verifier` and returns a `WorkspaceEdit`
+  **only** when the status is `VERIFIED` / `TYPE_AND_RESCAN_VERIFIED` *and* the patch applies to the
+  current buffer (strict context match cross-checked against a line-based application). Otherwise it
+  returns no edit and an honest message; with the default `DisabledProvider` it reports `SKIPPED`.
+- **Read-only by construction:** a diagnostic scan passes `cacheDir: null` and reads decision memory
+  from a temporary copy of `.proofgate/decisions.json`; a test asserts the repository file is
+  byte-identical afterwards and that no cache file appears.
+
+### Extension (`packages/vscode-ext`)
+
+- Contributes commands (`Scan Workspace`, `Propose & Verify Fix`, `Show Attack Path`,
+  `Restart Server`), settings (`debounceMs`, `provider`, `enabledRules`) and the
+  `proofgate.attackPath` tree view; spawns the language server over stdio with a crash watchdog
+  (bounded restarts with backoff, surfaced in the status bar).
+- Status bar renders `ProofGate: BLOCK (2)` / `WARN` / `PASS` / `starting…` / `crashed (n/m)`.
+- The wire shapes are mirrored in `src/protocol.ts` (the client talks JSON-RPC, so it depends on
+  neither `@proofgate/lsp` nor `@proofgate/types`).
+
+### Measured
+
+- In-process integration test (real message connection, 3-file vulnerable fixture, Windows):
+  `didSave` → `publishDiagnostics` **533 / 630 / 756 / 921 ms** across runs including the 300 ms
+  debounce; explicit `proofgate/scanWorkspace` → publish **56–93 ms**.
+- 50 LSP tests + 27 extension tests, all green; both packages typecheck (sources and tests).
+
+### Known gaps in milestone 6
+
+- **No real editor was driven.** `extension.ts` and `attack-path-view.ts` are type-checked only
+  (`vscode-languageclient` cannot load outside an editor host). The status-bar text, watchdog
+  budget, server-path resolution and attack-path tree model are unit-tested; the full server round
+  trip (initialize → didOpen → didSave → diagnostics → codeAction → gateStatus/latestFindings/
+  verifyFix + progress notifications) is exercised over a real connection.
+- The verified-fix path is tested with an injected mock provider and a real worktree sandbox; no
+  real model was called.
+- `analyze()` has no read-only decision mode, so drift/expiry flips are applied for the scan but not
+  persisted back to the repository — the temp copy keeps the file untouched.
+- Core only applies `maxFiles`/`maxDepth` in `staged`/`range` mode, so the context cap has no effect
+  on a save-triggered full scan.
+
 ## Interactive console (pulled forward from milestone 8) ✅
 
 `packages/console` — a dependency-free local web UI over the **real** engine.
@@ -269,6 +328,8 @@ dashboard from the PRD remains milestone 8.
 | core resilience | `pnpm test:resilience` | 38 |
 | types | `pnpm --filter @proofgate/types run test` | 12 |
 | verifier | `pnpm --filter @proofgate/verifier run test` | 59 |
+| lsp | `pnpm --filter @proofgate/lsp run test` | 50 |
+| vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | console | `pnpm --filter @proofgate/console run test` | 13 |
 | cli | `pnpm --filter proofgate run test` | 32 |
 
@@ -276,7 +337,6 @@ dashboard from the PRD remains milestone 8.
 
 | Milestone | Content |
 | --- | --- |
-| 6 | LSP + VS Code extension |
 | 7 | Fastify server, Postgres, Redis/BullMQ, GitHub PR bot |
 | 8 | Next.js dashboard |
 | 9 | Docker sandbox + deployment |
