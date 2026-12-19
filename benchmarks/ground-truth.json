@@ -1,0 +1,255 @@
+{
+  "$comment": "Hand-curated ground truth for recall. ONE entry per (CWE, file) pair; extra sinks in the same file are described in `note`. `provenance` is either 'documented' (the repository's own public documentation, tutorial pages or in-source exploit comments) or 'fixture-design' (our own deliberately vulnerable fixtures, where the intended vulnerability is stated in the source). This list is INCOMPLETE by construction: it only contains what is publicly documented, so recall computed from it is a lower-bound-style sanity metric for the engine's coverage. It says nothing about precision — false positives are NOT measured here.",
+  "repos": {
+    "dvna": {
+      "provenance": "documented",
+      "reference": "https://github.com/appsecco/dvna — docs/solution/*.md in the pinned tree",
+      "expected": [
+        {
+          "cwe": "CWE-89",
+          "file": "core/appHandler.js",
+          "class": "SQL injection in the user search query string concatenation",
+          "source": "docs/solution/a1-injection.md"
+        },
+        {
+          "cwe": "CWE-78",
+          "file": "core/appHandler.js",
+          "class": "OS command injection in the connectivity test (`exec('ping -c 2 ' + req.body.address)`)",
+          "source": "docs/solution/a1-injection.md"
+        },
+        {
+          "cwe": "CWE-601",
+          "file": "core/appHandler.js",
+          "class": "Unvalidated redirect (`res.redirect(req.query.url)`)",
+          "source": "docs/solution/ax-unvalidated-redirects-and-forwards.md"
+        },
+        {
+          "cwe": "CWE-639",
+          "file": "core/appHandler.js",
+          "class": "Missing authorization check in `userEditSubmit` (user id taken from the request body)",
+          "source": "docs/solution/a5-broken-access-control.md"
+        },
+        {
+          "cwe": "CWE-862",
+          "file": "routes/app.js",
+          "class": "Missing function-level authorization on the users API (route is authenticated but not admin-scoped)",
+          "source": "docs/solution/a5-broken-access-control.md"
+        },
+        {
+          "cwe": "CWE-798",
+          "file": "server.js",
+          "class": "Insecure hardcoded session secret (`secret: 'keyboard cat'`)",
+          "source": "docs/solution/a2-broken-auth.md"
+        },
+        {
+          "cwe": "CWE-640",
+          "file": "core/authHandler.js",
+          "class": "Weak password recovery mechanism (reset token is md5(login))",
+          "source": "docs/solution/a2-broken-auth.md"
+        },
+        {
+          "cwe": "CWE-611",
+          "file": "core/appHandler.js",
+          "class": "XML external entity processing in the bulk import (`libxmljs.parseXmlString(..., { noent: true })`)",
+          "source": "docs/solution/a4-xxe.md"
+        },
+        {
+          "cwe": "CWE-502",
+          "file": "core/appHandler.js",
+          "class": "Insecure deserialization (`node-serialize.unserialize` on uploaded data)",
+          "source": "docs/solution/a8-insecure-deserialization.md"
+        },
+        {
+          "cwe": "CWE-94",
+          "file": "core/appHandler.js",
+          "class": "Code injection / evaluation of user input (`mathjs.eval(req.body.eqn)`)",
+          "source": "docs/solution/a6-securty-misconfig.md and docs/solution/a9-using-components-with-known-vulnerability.md"
+        },
+        {
+          "cwe": "CWE-209",
+          "file": "core/appHandler.js",
+          "class": "Stack trace disclosed to the client by the unhandled calculator error path",
+          "source": "docs/solution/a6-securty-misconfig.md"
+        },
+        {
+          "cwe": "CWE-200",
+          "file": "server.js",
+          "class": "Information exposure through the default `X-Powered-By` header",
+          "source": "docs/solution/a6-securty-misconfig.md"
+        }
+      ]
+    },
+    "nodegoat": {
+      "provenance": "documented",
+      "reference": "https://github.com/OWASP/NodeGoat — in-app tutorial (app/views/tutorial/*.html) and the in-source 'Fix for A…' comments",
+      "expected": [
+        {
+          "cwe": "CWE-601",
+          "file": "app/routes/index.js",
+          "class": "Open redirect on GET /learn (`res.redirect(req.query.url)`)",
+          "source": "in-source comment: 'Insecure way to handle redirects by taking redirect url from query string'"
+        },
+        {
+          "cwe": "CWE-918",
+          "file": "app/routes/research.js",
+          "class": "Server-side request forgery (`needle.get(req.query.url + req.query.symbol)`)",
+          "source": "app/views/tutorial/ssrf.html"
+        },
+        {
+          "cwe": "CWE-94",
+          "file": "app/routes/contributions.js",
+          "class": "Server-side JavaScript injection (`eval(req.body.preTax)`)",
+          "source": "in-source comment: 'Insecure use of eval() to parse inputs'; tutorial a1.html"
+        },
+        {
+          "cwe": "CWE-943",
+          "file": "app/data/allocations-dao.js",
+          "class": "NoSQL injection through an unsanitised `$where` template string",
+          "source": "in-source comment: 'Fix for A1 - 2 NoSQL Injection'; tutorial a1.html"
+        },
+        {
+          "cwe": "CWE-639",
+          "file": "app/routes/allocations.js",
+          "class": "Insecure direct object reference (`userId` read from the URL parameter instead of the session)",
+          "source": "in-source comment: 'Fix for A4 Insecure DOR - take user id from session instead of from URL param'"
+        },
+        {
+          "cwe": "CWE-862",
+          "file": "app/routes/index.js",
+          "class": "Missing function-level access control: /benefits only checks `isLoggedIn`, not `isAdmin`",
+          "source": "in-source comment: 'Fix for A7 - checks user role to implement Function Level Access Control'"
+        },
+        {
+          "cwe": "CWE-79",
+          "file": "app/routes/memos.js",
+          "class": "Stored cross-site scripting: memo content is stored and rendered with swig autoescaping disabled",
+          "source": "server.js comment 'Fix for A3 - XSS, enable auto escaping'; tutorial a3.html"
+        },
+        {
+          "cwe": "CWE-352",
+          "file": "server.js",
+          "class": "Cross-site request forgery: `csurf` is commented out",
+          "source": "in-source comment: 'Fix for A8 - CSRF'; tutorial a8.html"
+        },
+        {
+          "cwe": "CWE-614",
+          "file": "server.js",
+          "class": "Session cookie created without httpOnly/secure flags",
+          "source": "in-source comment: 'Fix for A3 - XSS ... cookie: { httpOnly: true, secure: true }'"
+        },
+        {
+          "cwe": "CWE-798",
+          "file": "config/env/development.js",
+          "class": "Hardcoded ZAP API key in source control",
+          "source": "file comment: 'This key is set in Zap Options -> API _Api Key'"
+        },
+        {
+          "cwe": "CWE-798",
+          "file": "config/env/all.js",
+          "class": "Hardcoded cookie secret and crypto key used for encrypting PII",
+          "source": "app/data/profile-dao.js comment: 'Fix for A6 - Sensitive Data Exposure' (uses config.cryptoKey)"
+        },
+        {
+          "cwe": "CWE-613",
+          "file": "app/routes/session.js",
+          "class": "Session fixation: the session id is not regenerated on login",
+          "source": "in-source comment: 'Fix the problem by regenerating a session in each login'"
+        }
+      ]
+    },
+    "goof": {
+      "provenance": "documented",
+      "reference": "https://github.com/snyk/goof — README.md 'Vulnerabilities in code' and exploits/ directory",
+      "expected": [
+        {
+          "cwe": "CWE-78",
+          "file": "routes/index.js",
+          "class": "Command execution (`exec('identify ' + url)` with a URL taken from the request body)",
+          "source": "README.md 'Vulnerabilities in code'; exploits/shell-injection.md"
+        },
+        {
+          "cwe": "CWE-943",
+          "file": "routes/index.js",
+          "class": "NoSQL injection in the login handler (`User.find({ username, password })` with request objects)",
+          "source": "README.md 'NoSQL injection'; exploits/nosql-exploits.sh"
+        },
+        {
+          "cwe": "CWE-601",
+          "file": "routes/index.js",
+          "class": "Open redirect via `redirectPage` from the request",
+          "source": "README.md 'Open redirect'"
+        },
+        {
+          "cwe": "CWE-22",
+          "file": "routes/index.js",
+          "class": "Local file inclusion / path traversal through the Handlebars `layout` field of the account details form",
+          "source": "README.md 'Code injection' section (explicitly calls it Local File Inclusion (Path Traversal)); exploits/zip-slip"
+        },
+        {
+          "cwe": "CWE-798",
+          "file": "app.js",
+          "class": "Information exposure via hardcoded values (`SECRET_TOKEN_…` and `secret: 'keyboard cat'`)",
+          "source": "README.md 'Information exposure via Hardcoded values in code'"
+        },
+        {
+          "cwe": "CWE-79",
+          "file": "routes/index.js",
+          "class": "Cross-site scripting in rendered todo/view content",
+          "source": "README.md 'Cross-site Scripting (XSS)'; exploits/marked-exploit.sh"
+        },
+        {
+          "cwe": "CWE-1321",
+          "file": "routes/index.js",
+          "class": "Prototype pollution (`_.merge(message, req.body.message)`)",
+          "source": "exploits/prototype-pollution.sh"
+        },
+        {
+          "cwe": "CWE-209",
+          "file": "app.js",
+          "class": "Security misconfiguration exposing server information (development error handler)",
+          "source": "README.md 'Security misconfiguration exposes server information'"
+        },
+        {
+          "cwe": "CWE-319",
+          "file": "app.js",
+          "class": "Cleartext HTTP transport instead of HTTPS",
+          "source": "README.md 'Insecure protocol (HTTP) communication'"
+        }
+      ]
+    },
+    "nodejs-goof": {
+      "provenance": "documented",
+      "reference": "https://github.com/snipesecurity/nodejs-goof (unavailable — see corpus.lock.json)",
+      "expected": []
+    }
+  },
+  "fixtures": {
+    "express-vuln": {
+      "provenance": "fixture-design",
+      "reference": "benchmarks/fixtures/express-vuln — each intended vulnerability is annotated in the source",
+      "expected": [
+        { "cwe": "CWE-89", "file": "src/routes/users.js", "class": "SQL injection (interpolated template query)", "source": "source comment" },
+        { "cwe": "CWE-78", "file": "src/routes/admin.js", "class": "Command injection (`exec` with shell interpolation)", "source": "source comment" },
+        { "cwe": "CWE-22", "file": "src/routes/files.js", "class": "Path traversal (request data in a filesystem path)", "source": "source comment" },
+        { "cwe": "CWE-918", "file": "src/routes/files.js", "class": "SSRF (`fetch(req.body.url)`)", "source": "source comment" },
+        { "cwe": "CWE-601", "file": "src/routes/files.js", "class": "Open redirect (`res.redirect(req.query.next)`)", "source": "source comment" },
+        { "cwe": "CWE-943", "file": "src/routes/search.js", "class": "NoSQL operator injection (whole query object passed to `find`)", "source": "source comment" },
+        { "cwe": "CWE-639", "file": "src/routes/orders.js", "class": "IDOR (`findById` with no ownership scope)", "source": "source comment" },
+        { "cwe": "CWE-798", "file": "src/config.js", "class": "Hardcoded JWT secret and AWS access key id", "source": "source comment" },
+        { "cwe": "CWE-942", "file": "src/security-config.js", "class": "Permissive CORS with credentials", "source": "source comment" },
+        { "cwe": "CWE-614", "file": "src/security-config.js", "class": "Session cookie with `secure: false, httpOnly: false`", "source": "source comment" },
+        { "cwe": "CWE-295", "file": "src/tls.js", "class": "TLS verification disabled process-wide", "source": "source comment" },
+        { "cwe": "CWE-1188", "file": "Dockerfile", "class": "Unpinned `FROM node:latest` base image", "source": "source comment" },
+        { "cwe": "CWE-250", "file": "Dockerfile", "class": "Container runs as `USER root`", "source": "source comment" }
+      ]
+    },
+    "next-vuln": {
+      "provenance": "fixture-design",
+      "reference": "benchmarks/fixtures/next-vuln — each intended vulnerability is annotated in the source",
+      "expected": [
+        { "cwe": "CWE-89", "file": "app/actions.js", "class": "SQL injection in a Next.js Server Action", "source": "source comment" },
+        { "cwe": "CWE-89", "file": "app/api/users/[id]/route.js", "class": "SQL injection in an App Router GET handler", "source": "source comment" }
+      ]
+    }
+  }
+}

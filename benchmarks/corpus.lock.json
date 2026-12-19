@@ -1,0 +1,44 @@
+{
+  "$comment": "Pinned corpus for benchmarks/run-benchmarks.cjs. Every entry is cloned into benchmarks/corpus/<id> and checked out detached at `commit`. If `commit` is null the runner resolves the remote default-branch HEAD with `git ls-remote` and records whatever happens; a repo that cannot be resolved or cloned is reported as NOT RUN, never skipped silently.",
+  "fetchedAt": "2026-12-19",
+  "corpusDir": "benchmarks/corpus",
+  "repos": [
+    {
+      "id": "dvna",
+      "remote": "https://github.com/appsecco/dvna",
+      "commit": "9ba473add536f66ac9007966acb2a775dd31277a",
+      "commitDate": "2023-11-08",
+      "subject": "Added gitbook docs setup steps",
+      "note": "Damn Vulnerable NodeJS Application (appsecco)."
+    },
+    {
+      "id": "nodegoat",
+      "remote": "https://github.com/OWASP/NodeGoat",
+      "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+      "commitDate": "2023-06-21",
+      "subject": "Merge pull request #290 from za/add-blank-space",
+      "note": "OWASP NodeGoat."
+    },
+    {
+      "id": "nodejs-goof",
+      "remote": "https://github.com/snipesecurity/nodejs-goof",
+      "commit": null,
+      "commitDate": null,
+      "subject": null,
+      "note": "Remote named in the milestone plan. As of 2026-12-19 `git ls-remote https://github.com/snipesecurity/nodejs-goof HEAD` fails with 'Repository not found' (HTTP 404) — the project now lives at snyk/goof (added below as an explicitly labelled substitute)."
+    },
+    {
+      "id": "goof",
+      "remote": "https://github.com/snyk/goof",
+      "commit": "add14ba59e98240d9e00a235dd7d42cd61ae9912",
+      "commitDate": null,
+      "subject": null,
+      "note": "SUBSTITUTE for the unavailable snipesecurity/nodejs-goof (same project, current home). Reported separately; it is not counted as the requested repo.",
+      "substituteFor": "nodejs-goof"
+    }
+  ],
+  "fixtures": [
+    { "id": "express-vuln", "path": "benchmarks/fixtures/express-vuln" },
+    { "id": "next-vuln", "path": "benchmarks/fixtures/next-vuln" }
+  ]
+}

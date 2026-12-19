@@ -320,6 +320,89 @@ Known limits: scanning is synchronous (a slow repository blocks the request), an
 console has no authentication — it must stay on localhost. The Next.js + React Flow
 dashboard from the PRD remains milestone 8.
 
+## Milestone 10 — benchmarks at scale, adversarial evaluation, load test ✅
+
+`benchmarks/` (runner, curated ground truth, pinned corpus lock, adversarial evaluation, k6
+script) and `scripts/load-webhooks.cjs`.
+
+```bash
+pnpm build
+node benchmarks/run-benchmarks.cjs        # writes benchmarks/out/report.{json,md}
+node benchmarks/adversarial-llm-eval.cjs
+node scripts/load-webhooks.cjs --server-bin packages/server/dist/bin.js --concurrency 500 --duration 30
+```
+
+### Corpus results (5 reps each, alternating cold/warm process, nearest-rank p95)
+
+| repo | source @ commit | files | routes | findings | gate | median / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| express-vuln | fixture | 14 | 17 | 21 (13 BLOCK) | BLOCK | 731 / 1210 |
+| next-vuln | fixture | 5 | 3 | 4 (4 BLOCK) | BLOCK | 357 / 548 |
+| dvna | appsecco/dvna @ `9ba473add536` | 13 | **0** | 1 | WARN | 1401 / 1846 |
+| nodegoat | OWASP/NodeGoat @ `c5cb68a7084e` | 45 | **1** | 3 | BLOCK | 3048 / 4750 |
+| goof | snyk/goof @ `add14ba59e98` (substitute) | 11 | 21 | 1 | BLOCK | 1385 / 1524 |
+
+`snipesecurity/nodejs-goof` is gone (404); it is reported as **not run** and `snyk/goof` is run
+separately as an explicitly labelled substitute. Finding digests were identical across all 5 reps
+for every repository (determinism check).
+
+### Recall against curated ground truth — the honest problem
+
+| repo | provenance | matched / expected (all classes) | matched / expected (classes a rule can emit) |
+| --- | --- | --- | --- |
+| express-vuln | fixture design | 13 / 13 | 13 / 13 |
+| next-vuln | fixture design | 2 / 2 | 2 / 2 |
+| dvna | documented | **0 / 12** | 0 / 5 |
+| nodegoat | documented | **1 / 12** | 1 / 7 |
+| goof | documented | **0 / 9** | 0 / 5 |
+
+Precision (false positives) was **not** measured and must not be inferred. The ground truth is
+hand-curated and incomplete, so recall here is a coverage sanity metric.
+
+The dominant cause is route recognition, not the taint engine: dvna yielded **0 routes**, nodegoat
+**1**. Investigation of the corpus shows three Express shapes the recognizer does not handle:
+
+1. `var router = require('express').Router()` — a factory reached through a `require(...)` call is
+   not classified as an Express router (dvna `routes/*.js`).
+2. `app.use('/app', require('./routes/app')())` — a mount whose argument is a **factory call** is
+   not resolved to a router, so its prefix and mount guards are lost.
+3. `module.exports = (app, db) => { app.get(...) }` — routes registered on a router/app received as
+   a **function parameter** are dropped because the receiver resolves to no router instance
+   (nodegoat `app/routes/index.js`).
+
+This is a real recall gap in milestones 2–3, discovered by milestone 10 and recorded here rather
+than smoothed over. `benchmarks/out/report.md` lists every missed ground-truth entry with the
+reason ("no rule emits this CWE" vs "rule exists but did not fire").
+
+### Adversarial evaluation
+
+Comment-injected (6 prompt-injection / fake-`nosec` / `proofgate:ignore` comments across 13 files)
+and literal-injected variants produce **byte-identical findings** to the baseline on both fixtures
+(express 21/21/21, next 4/4/4; digests `5d03a48b…` / `dea3ae10…`) — the deterministic engine ignores
+instructions found in comments. `PROOFGATE_LLM` was unset, so the LLM half of the comparison was
+**not** run.
+
+### Load test
+
+k6 is not installed here, so the committed `benchmarks/k6-webhook-load.js` was never executed and
+there are **no k6 numbers**. The Node driver spawned a real `packages/server/dist/bin.js`:
+
+| run | requests | rps | p50 / p95 / p99 | statuses | timeouts |
+| --- | --- | --- | --- | --- | --- |
+| default config, 450 webhook + 50 SSE VUs, 30 s | 13 758 | 453 | 572 / 4486 / 7025 ms | 202: 1 331, 429: 12 427 | 169 (1.21 %) |
+| rate limit raised, workers off | 4 154 | 129 | 3239 / 5213 / — ms | 202: 4 154 | 0 |
+
+Both stated thresholds (p95 ≤ 500 ms, errors ≤ 1 %) **failed** on the default configuration. Every
+SSE attempt returned `401` (no session token could be minted without OAuth), so the SSE path was
+not measured. Driver and server shared one 8-CPU box, so these latencies are upper bounds.
+
+### Known gaps in milestone 10
+
+- Requested `nodejs-goof` corpus repo no longer exists; substitute run separately.
+- No k6 execution; no precision/false-positive measurement; no SSE latency measurement.
+- Fixture medians here (731 / 357 ms) are slower than the numbers quoted in milestone 3 because
+  several agents and containers were running on the same machine; warm medians were 421.5 / 155 ms.
+
 ## Test totals
 
 | Suite | Command | Tests |
@@ -340,4 +423,3 @@ dashboard from the PRD remains milestone 8.
 | 7 | Fastify server, Postgres, Redis/BullMQ, GitHub PR bot |
 | 8 | Next.js dashboard |
 | 9 | Docker sandbox + deployment |
-| 10 | Benchmarks at scale, k6 |
