@@ -119,6 +119,33 @@ Two real defects were found by this suite and fixed:
 - `sarif-importer.ts` (merging `npm audit` / Semgrep SARIF) from the PRD is not built.
 - Decision drift is persisted automatically during a scan, which can dirty a working tree.
 
+## Milestone 4 — CLI + pre-commit hook ✅
+
+`packages/cli` (`proofgate`), built on `commander`, no network access except the
+optional `--from <url>` decision import.
+
+| Command | Behaviour |
+| --- | --- |
+| `proofgate init [--force]` | writes `.proofgate/config.json`, an empty decision store and `.gitignore` entries; prints the detected framework/database stack (deterministic profile — the PRD's AI profiler arrives with the provider in milestone 5) |
+| `proofgate scan [--staged\|--full\|--range --base --head]` | runs the gate. Flags: `--rules`, `--max-files`, `--max-depth`, `--no-cache`, `--no-decisions`, `--json`, `--sarif <file>`, `--pr-comment`, `--pr-comment-file <file>`, `--verbose`, `--quiet`, `--fail-on block\|warn\|never` |
+| `proofgate decide <finding-id>` | records `suppress` / `false_positive` / `accepted_risk` / `fixed` with a mandatory `--rationale` and optional `--expires 2026-12-31 \| "in 90d" \| never` |
+| `proofgate decisions [--revoke <id>] [--json]` | lists or revokes decisions |
+| `proofgate hook install\|uninstall\|status` | writes `.git/hooks/pre-commit`; an existing foreign hook is backed up and chained, and restored on uninstall |
+| `proofgate pull-decisions --from <file\|url>` | merges decisions (offline/portable path; hosted sync ships with the server in milestone 7) |
+| `proofgate ui [--port]` | starts the local console |
+
+Exit codes: `0` pass, `1` gate blocked, `2` usage/runtime error. The pre-commit
+hook runs `proofgate scan --staged --quiet`, so a BLOCK fails the commit while
+WARN lets it through with the reason printed.
+
+24 CLI tests cover every command, exit-code contract, decision round-trip
+(record → suppressed → revoked → resurfaced), hook chaining, and the failure
+paths (missing rationale, unknown finding id, invalid expiry, unparsable
+decision source, unbindable port).
+
+**Not included:** `proofgate fix` — it needs the exploit-verified patch loop and
+ships with milestone 5 rather than as a stub that pretends to patch.
+
 ## Interactive console (pulled forward from milestone 8) ✅
 
 `packages/console` — a dependency-free local web UI over the **real** engine.
@@ -151,13 +178,13 @@ dashboard from the PRD remains milestone 8.
 | core resilience | `pnpm test:resilience` | 38 |
 | types | `pnpm --filter @proofgate/types run test` | 12 |
 | console | `pnpm --filter @proofgate/console run test` | 13 |
+| cli | `pnpm --filter proofgate run test` | 24 |
 
 ## Not built yet
 
 | Milestone | Content |
 | --- | --- |
-| 4 | CLI + pre-commit hook (`init`, `scan`, `fix`, `hook install`, `pull-decisions`, `ui`, `decide`, `--sarif`, `--pr-comment`) |
-| 5 | Sandbox verifier (`FAIL -> PATCH -> PASS`), advisory AI providers |
+| 5 | Sandbox verifier (`FAIL -> PATCH -> PASS`), advisory AI providers, `proofgate fix` |
 | 6 | LSP + VS Code extension |
 | 7 | Fastify server, Postgres, Redis/BullMQ, GitHub PR bot |
 | 8 | Next.js dashboard |

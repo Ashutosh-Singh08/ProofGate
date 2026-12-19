@@ -65,14 +65,23 @@ export function loadDecisions(filePath: string | null | undefined): LoadedDecisi
     };
   }
 
+  return { ...parseDecisions(raw, filePath), path: filePath };
+}
+
+/**
+ * Validate raw JSON against the decision schema.
+ *
+ * Anything invalid yields "no decisions + a warning": a broken decision can
+ * never hide a vulnerability.
+ */
+export function parseDecisions(raw: string, label: string): { file: { schemaVersion: 1; decisions: DecisionRecord[] }; warnings: string[] } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return {
       file: emptyFile(),
-      warnings: [`${filePath} is not valid JSON; ignoring it, all findings are reported`],
-      path: filePath,
+      warnings: [`${label} is not valid JSON; ignoring it, all findings are reported`],
     };
   }
 
@@ -81,16 +90,15 @@ export function loadDecisions(filePath: string | null | undefined): LoadedDecisi
     return {
       file: emptyFile(),
       warnings: [
-        `${filePath} does not match the decision schema (${validated.error.issues
+        `${label} does not match the decision schema (${validated.error.issues
           .slice(0, 3)
           .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
           .join('; ')}); ignoring it, all findings are reported`,
       ],
-      path: filePath,
     };
   }
 
-  return { file: validated.data as { schemaVersion: 1; decisions: DecisionRecord[] }, warnings: [], path: filePath };
+  return { file: validated.data as { schemaVersion: 1; decisions: DecisionRecord[] }, warnings: [] };
 }
 
 export class DecisionStore {
@@ -167,6 +175,38 @@ export class DecisionStore {
     target.driftReason = reason;
     this.dirty = true;
     return true;
+  }
+
+  /**
+   * Merge decision records from another source (a shared file, the server).
+   *
+   * Records already present are updated — the source of truth wins — and new
+   * ids are appended. Returns how many were added and updated.
+   */
+  importRecords(records: DecisionRecord[]): { added: number; updated: number } {
+    let added = 0;
+    let updated = 0;
+
+    for (const record of records) {
+      const existing = this.decisions.find((decision) => decision.id === record.id);
+      if (!existing) {
+        this.decisions.push({ ...record });
+        added += 1;
+        continue;
+      }
+      if (
+        existing.status !== record.status ||
+        existing.astHash !== record.astHash ||
+        existing.expiresAt !== record.expiresAt ||
+        existing.driftReason !== record.driftReason
+      ) {
+        Object.assign(existing, record);
+        updated += 1;
+      }
+    }
+
+    if (added > 0 || updated > 0) this.dirty = true;
+    return { added, updated };
   }
 
   /**

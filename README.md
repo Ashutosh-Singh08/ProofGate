@@ -2,7 +2,7 @@
 
 Deterministic, context-aware security gate for JavaScript/TypeScript backends — it **proves** a vulnerability with a failing exploit test and **proves** the fix with a passing one.
 
-> Status: milestones 1–3 of the PRD are implemented (monorepo + frozen contracts, offline analysis engine, all ten rules, SARIF/Markdown reporters, AST cache, decision memory, resilience suite). See `docs/STATUS.md` for what is real today versus planned.
+> Status: milestones 1–4 of the PRD are implemented (monorepo + frozen contracts, offline analysis engine, all ten rules, SARIF/Markdown reporters, AST cache, decision memory, resilience suite, CLI + pre-commit hook). See `docs/STATUS.md` for what is real today versus planned.
 
 ## Quick start
 
@@ -49,6 +49,16 @@ Or open the local console and click through the findings:
 ```bash
 pnpm build
 node packages/console/dist/bin.js 4173   # http://127.0.0.1:4173
+```
+
+Or use the CLI:
+
+```bash
+node packages/cli/dist/bin.js init                     # .proofgate/config.json + empty decision store
+node packages/cli/dist/bin.js scan --staged             # pre-commit scan
+node packages/cli/dist/bin.js scan --full --sarif out.sarif
+node packages/cli/dist/bin.js decide <finding-id> --rationale "internal, mTLS in front"
+node packages/cli/dist/bin.js hook install              # gate every commit
 ```
 
 ## Packages

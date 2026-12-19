@@ -23,6 +23,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@proofgate/console':
+        specifier: workspace:*
+        version: link:../console
       '@proofgate/core':
         specifier: workspace:*
         version: link:../core

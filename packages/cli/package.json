@@ -11,10 +11,11 @@
   "files": ["dist"],
   "scripts": {
     "build": "tsc -b tsconfig.json",
-    "typecheck": "tsc -b tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "typecheck": "tsc -b tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@proofgate/console": "workspace:*",
     "@proofgate/core": "workspace:*",
     "@proofgate/types": "workspace:*",
     "@proofgate/verifier": "workspace:*",
