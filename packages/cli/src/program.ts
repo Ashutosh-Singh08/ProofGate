@@ -98,6 +98,7 @@ export function createProgram(deps: CliDeps, state: { exitCode: number; cleanup:
     .option('--retries <n>', 'extra attempts after the first one (default 2)', (value) => Number(value))
     .option('--timeout <ms>', 'per-command timeout in milliseconds (default 15000)', (value) => Number(value))
     .option('--no-link-node-modules', 'do not link node_modules into the sandbox')
+    .option('--sandbox <kind>', 'git (ephemeral worktree, default) | docker (hardened, network-less container)')
     .option('--keep-sandbox', 'keep the sandbox directory for debugging')
     .option('--explain', 'also print the bounded AI advisory (it can never change the gate)')
     .option('--json', 'print the verification result as JSON')
@@ -114,6 +115,7 @@ export function createProgram(deps: CliDeps, state: { exitCode: number; cleanup:
           timeout?: number;
           linkNodeModules?: boolean;
           keepSandbox?: boolean;
+          sandbox?: string;
           explain?: boolean;
           json?: boolean;
         },
@@ -128,6 +130,7 @@ export function createProgram(deps: CliDeps, state: { exitCode: number; cleanup:
           timeout: options.timeout,
           noLinkNodeModules: options.linkNodeModules === false,
           keepSandbox: options.keepSandbox,
+          sandbox: options.sandbox,
           explain: options.explain,
           json: options.json,
         });

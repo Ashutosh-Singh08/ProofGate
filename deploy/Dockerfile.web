@@ -1,0 +1,73 @@
+# syntax=docker/dockerfile:1
+#
+# ProofGate web image (Next.js dashboard, standalone output).
+#
+# Build from the repository root:
+#   docker build --file deploy/Dockerfile.web --tag proofgate-web:local .
+#
+# `packages/web/next.config.mjs` does not set `output: 'standalone'` (the
+# repository keeps the dev/prod config identical), so the build stage patches
+# the config **inside the image only** — the working tree is never modified.
+# The copy of the file is replaced before `next build` runs, and the build
+# fails loudly if the patch did not apply.
+
+ARG BASE_IMAGE=node:22-bookworm-slim
+
+# --------------------------------------------------------------------- deps
+FROM ${BASE_IMAGE} AS deps
+WORKDIR /app
+RUN corepack enable
+ENV CI=true
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/cli/package.json ./packages/cli/package.json
+COPY packages/console/package.json ./packages/console/package.json
+COPY packages/core/package.json ./packages/core/package.json
+COPY packages/lsp/package.json ./packages/lsp/package.json
+COPY packages/server/package.json ./packages/server/package.json
+COPY packages/types/package.json ./packages/types/package.json
+COPY packages/verifier/package.json ./packages/verifier/package.json
+COPY packages/vscode-ext/package.json ./packages/vscode-ext/package.json
+COPY packages/web/package.json ./packages/web/package.json
+RUN pnpm install --frozen-lockfile --ignore-scripts
+
+# -------------------------------------------------------------------- build
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY packages/types/package.json packages/types/tsconfig.json ./packages/types/
+COPY packages/types/src ./packages/types/src
+# `@proofgate/types` is a workspace dependency of the dashboard and must be
+# compiled before `next build` type-checks it.
+RUN pnpm exec tsc -b packages/types
+
+COPY packages/web/package.json packages/web/next.config.mjs packages/web/tsconfig.json ./packages/web/
+COPY packages/web/src ./packages/web/src
+COPY packages/web/scripts ./packages/web/scripts
+
+# Standalone output + monorepo tracing root, applied to the image copy only.
+RUN node -e "const fs=require('node:fs');const p='/app/packages/web/next.config.mjs';let s=fs.readFileSync(p,'utf8');const needle='const nextConfig = {';if(!s.includes(needle)){console.error('unexpected next.config.mjs shape');process.exit(1);}s=s.replace(needle,needle+'\n  output: \'standalone\',\n  outputFileTracingRoot: \'/app\',');fs.writeFileSync(p,s);if(!/output:\s*'standalone'/.test(s)){console.error('standalone patch failed');process.exit(1);}"
+
+WORKDIR /app/packages/web
+RUN pnpm build \
+ && test -d .next/standalone \
+ && find .next/standalone -maxdepth 3 -name server.js -print
+
+# ------------------------------------------------------------------ runtime
+FROM ${BASE_IMAGE} AS runtime
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+WORKDIR /app
+
+# The standalone bundle mirrors the monorepo layout (outputFileTracingRoot=/app).
+COPY --from=build --chown=node:node /app/packages/web/.next/standalone ./
+COPY --from=build --chown=node:node /app/packages/web/.next/static ./packages/web/.next/static
+
+# Non-root: the official image ships an unprivileged `node` user (uid 1000).
+USER node
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "packages/web/server.js"]

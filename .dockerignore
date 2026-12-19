@@ -1,0 +1,17 @@
+# Docker build context.
+#
+# Both deploy images (`deploy/Dockerfile.server`, `deploy/Dockerfile.web`)
+# install dependencies and compile inside the image, so nothing produced on the
+# host is needed in the context. Excluding it keeps the upload to a few MB
+# instead of the whole checkout (node_modules alone is ~430 MB).
+.git
+.gitignore
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+**/coverage
+benchmarks/corpus
+benchmarks/out
+.proofgate
+*.log

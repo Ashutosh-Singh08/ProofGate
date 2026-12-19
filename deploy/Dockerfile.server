@@ -1,0 +1,114 @@
+# syntax=docker/dockerfile:1
+#
+# ProofGate server image (PR plane: webhooks, queue workers, outbox relay).
+#
+# Build from the repository root:
+#   docker build --file deploy/Dockerfile.server --tag proofgate-server:local .
+#
+# Notes
+# - The context must contain the workspace manifests and pnpm-lock.yaml; the
+#   install is `--frozen-lockfile`, so a stale lockfile fails the build.
+# - Only the four packages the server needs are compiled; nothing from the
+#   host's node_modules or dist ends up in the image.
+# - The dependency layers are shared by `deps` and `prod-deps` so the runtime
+#   image carries production dependencies only.
+# - Migrations run through the entrypoint flag `--migrate-only`
+#   (see packages/server/src/bin.ts); the container never migrates implicitly
+#   unless the process starts, which by default does run them before serving.
+
+ARG BASE_IMAGE=node:22-bookworm-slim
+
+# --------------------------------------------------------------------- deps
+FROM ${BASE_IMAGE} AS deps
+WORKDIR /app
+RUN corepack enable
+ENV CI=true
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/cli/package.json ./packages/cli/package.json
+COPY packages/console/package.json ./packages/console/package.json
+COPY packages/core/package.json ./packages/core/package.json
+COPY packages/lsp/package.json ./packages/lsp/package.json
+COPY packages/server/package.json ./packages/server/package.json
+COPY packages/types/package.json ./packages/types/package.json
+COPY packages/verifier/package.json ./packages/verifier/package.json
+COPY packages/vscode-ext/package.json ./packages/vscode-ext/package.json
+COPY packages/web/package.json ./packages/web/package.json
+RUN pnpm install --frozen-lockfile --ignore-scripts
+
+# -------------------------------------------------------------------- build
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY packages/types/package.json packages/types/tsconfig.json ./packages/types/
+COPY packages/types/src ./packages/types/src
+COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
+COPY packages/core/src ./packages/core/src
+COPY packages/verifier/package.json packages/verifier/tsconfig.json ./packages/verifier/
+COPY packages/verifier/src ./packages/verifier/src
+COPY packages/server/package.json packages/server/tsconfig.json ./packages/server/
+COPY packages/server/src ./packages/server/src
+RUN pnpm exec tsc -b packages/types packages/core packages/verifier packages/server \
+ && test -f packages/server/dist/bin.js \
+ && test -f packages/server/dist/db/migrate.js
+
+# ---------------------------------------------------------------- prod-deps
+FROM ${BASE_IMAGE} AS prod-deps
+WORKDIR /app
+RUN corepack enable
+ENV CI=true NODE_ENV=production
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/cli/package.json ./packages/cli/package.json
+COPY packages/console/package.json ./packages/console/package.json
+COPY packages/core/package.json ./packages/core/package.json
+COPY packages/lsp/package.json ./packages/lsp/package.json
+COPY packages/server/package.json ./packages/server/package.json
+COPY packages/types/package.json ./packages/types/package.json
+COPY packages/verifier/package.json ./packages/verifier/package.json
+COPY packages/vscode-ext/package.json ./packages/vscode-ext/package.json
+COPY packages/web/package.json ./packages/web/package.json
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter "@proofgate/server..."
+
+# ------------------------------------------------------------------ runtime
+FROM ${BASE_IMAGE} AS runtime
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8080
+WORKDIR /app
+
+# Production dependencies only.
+COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=node:node /app/packages/server/node_modules ./packages/server/node_modules
+COPY --from=prod-deps --chown=node:node /app/packages/core/node_modules ./packages/core/node_modules
+COPY --from=prod-deps --chown=node:node /app/packages/types/node_modules ./packages/types/node_modules
+COPY --from=prod-deps --chown=node:node /app/packages/verifier/node_modules ./packages/verifier/node_modules
+
+# Compiled workspace packages.
+COPY --from=build --chown=node:node /app/packages/types/package.json ./packages/types/package.json
+COPY --from=build --chown=node:node /app/packages/types/dist ./packages/types/dist
+COPY --from=build --chown=node:node /app/packages/core/package.json ./packages/core/package.json
+COPY --from=build --chown=node:node /app/packages/core/dist ./packages/core/dist
+COPY --from=build --chown=node:node /app/packages/verifier/package.json ./packages/verifier/package.json
+COPY --from=build --chown=node:node /app/packages/verifier/dist ./packages/verifier/dist
+COPY --from=build --chown=node:node /app/packages/server/package.json ./packages/server/package.json
+COPY --from=build --chown=node:node /app/packages/server/dist ./packages/server/dist
+
+# Non-TypeScript assets that `tsc` does not emit (the server resolves them
+# relative to its package root — packages/server/src/**).
+COPY --from=build --chown=node:node /app/packages/server/src/db/migrations ./packages/server/src/db/migrations
+COPY --from=build --chown=node:node /app/packages/server/src/redis/dedup.lua ./packages/server/src/redis/dedup.lua
+COPY --from=build --chown=node:node /app/packages/server/src/redis/dedup-release.lua ./packages/server/src/redis/dedup-release.lua
+COPY --from=build --chown=node:node /app/packages/server/src/redis/rate-limit.lua ./packages/server/src/redis/rate-limit.lua
+
+# The work directory the sandbox worker writes into (config.WORKDIR);
+# it must be writable by the unprivileged user.
+RUN mkdir -p /app/.proofgate/server && chown -R node:node /app/.proofgate
+
+# Non-root: the official image ships an unprivileged `node` user (uid 1000).
+USER node
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+# `docker run proofgate-server:local --migrate-only` applies migrations and exits.
+ENTRYPOINT ["node", "packages/server/dist/bin.js"]

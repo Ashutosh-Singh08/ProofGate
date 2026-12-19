@@ -458,6 +458,98 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
 - The engine's attack paths in the fixtures contain no `guard`/`sanitizer` step, so those renderer
   states are untested against real data.
 
+## Milestone 7 — PR plane: Fastify + Postgres + Redis/BullMQ ✅
+
+`packages/server` implements the frozen contract in `docs/API.md` (the Next.js dashboard of
+milestone 8 consumes it).
+
+- **Database:** `src/db/migrations/001_init.sql` follows the PRD schema — `users`, `repositories`,
+  `repo_members`, range-partitioned `scans`/`findings` with monthly partitions created on demand,
+  `decisions`, `outbox_events` with the partial index on pending rows; `migrate.ts` is idempotent.
+- **Redis:** Lua `dedup.lua` supersedes a queued PR commit, `rate-limit.lua` is a sliding-window
+  limiter, plus a repository policy cache and Pub/Sub fan-out for SSE.
+- **Queues and workers:** BullMQ `pr-scan`, `sandbox-verify` and a dead-letter queue; a PR-scan
+  worker runs the real `analyze()` in `range` mode, a sandbox worker drives `@proofgate/verifier`,
+  and an outbox relay polls with `FOR UPDATE SKIP LOCKED`, exponential backoff and `dead` status.
+- **HTTP:** every route in `docs/API.md`, RBAC per role, the documented error shape, GitHub OAuth
+  with a `pg_session` JWT cookie, `/metrics` (Prometheus), `x-request-id` echoed on every response,
+  and `POST /webhooks/github` verifying `x-hub-signature-256` with `crypto.timingSafeEqual` and
+  answering `202` before anything is enqueued.
+- Behaviour that goes beyond the document, recorded here: a non-`pull_request` event answers
+  `202 { accepted: false, ignored: true }`; a webhook with no configured secret answers `401`
+  (never enqueues); an OAuth `state` mismatch answers `401` instead of redirecting.
+
+### Verified
+
+- **116 tests, all passing**, including real-service suites that actually ran against Postgres 16 and
+  Redis 7: `pg-integration` (11), `redis-integration` (8), `bullmq-integration` (3), and
+  `server-boot` (2) which spawns the built `dist/bin.js` — `--migrate-only` twice (idempotent), then
+  a real HTTP boot answering `/api/health` with `db: up`/`redis: up`, `/metrics`, and `401` on
+  `/api/repos`.
+- One intermittent failure (Pub/Sub fan-out: a second subscriber not yet attached when an earlier
+  suite made the channel's subscriber count look complete) was fixed by making the channel unique
+  per test, asserting an exact subscriber count, and making the polling helper throw on timeout.
+
+### Known gaps in milestone 7
+
+- **No live GitHub App credentials.** Tokens, check runs, PR comments, tarball download and OAuth
+  are exercised only through the injectable fetch; nothing was verified against api.github.com.
+- Graceful shutdown cannot be asserted on Windows (Node cannot deliver a real `SIGTERM`); the boot
+  test only asserts that the child stops.
+- `analyze()` runs synchronously inside the scan worker, which blocks the event loop for its duration.
+- The sandbox worker's tests end in `SKIPPED` — no provider can synthesise a patch for the fixtures —
+  so no server-side `VERIFIED` path is proven end to end.
+- The boot test runs with `RUN_WORKERS=false` so it does not consume from the shared queue.
+
+## Milestone 9 — Docker sandbox + deployment artefacts ✅
+
+- `DockerSandbox` (`packages/verifier/src/sandbox/docker-sandbox.ts`) implements the same
+  `SandboxRunner` as the worktree sandbox with the PRD hardening: `--network=none --memory=512m
+  --cpus=0.5 --pids-limit=64 --read-only`, read-only workspace, `/tmp` + `/scratch` as tmpfs, a
+  sanitized environment and argv arrays only (nothing is interpolated into a shell). The workspace is
+  exported outside the repository, so a running verification never dirties `git status`; stale
+  containers and workspaces are reaped like the worktree ones.
+- Dependencies are warmed into a named volume keyed by the lockfile hash (`proofgate-deps-<sha256>` —
+  a colon is not legal in a Docker volume name); the seed is the only step with network access and a
+  failed seed is reported, not hidden.
+- `proofgate fix --sandbox <git|docker>` selects the runner (default `git`).
+- `deploy/` holds `Dockerfile.server`, `Dockerfile.web`, `compose.prod.yml`, `.env.example` and a
+  runbook. A root `.dockerignore` keeps the build context to a few MB.
+
+### Verified
+
+- **14 Docker tests, all executed** (daemon and image available): availability, prepare/exec/destroy,
+  host repository untouched, staged diff, sanitised environment, **network isolation** (an outbound
+  fetch fails; loopback still works), **read-only root and workspace**, timeout → `docker kill` +
+  removal, reaping, warm-volume miss → seed → hit, and an end-to-end `VERIFIED` through the real
+  `verifyFinding()` with an injected mock provider. The CLI flag reaches `VERIFIED` too.
+- Package suites: verifier **73 tests**, CLI **38 tests** — both green under typecheck.
+- Images build and run as the unprivileged `node` user: server 407 MB, web 440 MB; a migration from
+  the server container applied `001_init.sql` against a temporary Postgres, and the web container
+  answered `200`.
+
+### Measured cost of isolation
+
+| sandbox | wall (2 runs) | prepare | exploit-before | exploit-after | cleanup |
+| --- | --- | --- | --- | --- | --- |
+| git worktree | 2.37 s / 2.12 s | 0.29 / 0.30 s | 0.75 / 0.75 s | 0.49 / 0.51 s | 0.19 / 0.10 s |
+| docker | 15.56 s / 9.73 s | 4.10 / 3.52 s | 5.09 / 1.44 s | 2.34 / 1.17 s | 0.92 / 0.53 s |
+
+Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) plus ~1–5 s per `docker exec`.
+
+### Known gaps in milestone 9
+
+- **Nothing is deployed.** No cloud host, registry or credentials exist in this environment; the full
+  compose stack (web + server + Redis together) was never brought up — only the migration path and a
+  standalone web container were exercised.
+- On Docker, the dependency volume lives inside the container, so `verify-loop`'s host-side probe
+  for `node_modules/typescript/bin/tsc` cannot see it: TypeScript repositories are labelled
+  `TYPE_AND_RESCAN_VERIFIED` rather than `VERIFIED`.
+- The pnpm dependency-seeding branch is implemented but only the npm branch is covered by a test.
+- The reaper only protects sandboxes owned by the same instance; a concurrent instance's container
+  older than the 10-minute TTL can be reaped.
+- The images are not slim in absolute terms (bookworm-slim base).
+
 ## Test totals
 
 | Suite | Command | Tests |
@@ -465,16 +557,24 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
 | core | `pnpm --filter @proofgate/core run test` | 111 |
 | core resilience | `pnpm test:resilience` | 38 |
 | types | `pnpm --filter @proofgate/types run test` | 12 |
-| verifier | `pnpm --filter @proofgate/verifier run test` | 59 |
+| verifier | `pnpm --filter @proofgate/verifier run test` | 73 |
 | lsp | `pnpm --filter @proofgate/lsp run test` | 50 |
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
+| server | `pnpm --filter @proofgate/server run test` | 116 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
 | console | `pnpm --filter @proofgate/console run test` | 13 |
-| cli | `pnpm --filter proofgate run test` | 32 |
+| cli | `pnpm --filter proofgate run test` | 38 |
 
-## Not built yet
+## What is still not built
 
-| Milestone | Content |
+All ten PRD milestones now exist in this repository. What remains, in order of value:
+
+| Item | Why it is not here |
 | --- | --- |
-| 7 | Fastify server, Postgres, Redis/BullMQ, GitHub PR bot |
-| 9 | Docker sandbox + deployment |
+| Express recogniser support for `require('express').Router()`, factory mounts and routers received as function parameters | diagnosed and reproduced in milestone 10; it is the dominant recall loss on real repositories |
+| Cloud deployment | no host, registry or credentials in this environment; the `deploy/` artefacts build and run locally only |
+| Live GitHub App verification | no App credentials; every GitHub call is tested through an injected fetch |
+| A real editor session for milestone 6 | no VS Code host here; the extension host is type-checked, the language server is exercised over a real connection |
+| k6 load test | k6 is not installed; `benchmarks/k6-webhook-load.js` is unexecuted |
+| Precision / false-positive measurement | the benchmark runner measures recall against curated ground truth only |
+| Packaging and publishing (npm, VS Code Marketplace, GitHub Marketplace) | outside this environment |

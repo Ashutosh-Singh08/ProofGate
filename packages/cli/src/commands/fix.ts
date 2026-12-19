@@ -2,10 +2,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { analyze } from '@proofgate/core';
-import type { AdvisoryResult, Finding, LLMProvider, VerificationResult } from '@proofgate/types';
+import type { AdvisoryResult, Finding, LLMProvider, SandboxRunner, VerificationResult } from '@proofgate/types';
 import {
   buildAstSlice,
   DisabledProvider,
+  DockerSandbox,
   GeminiProvider,
   OllamaProvider,
   triageFinding,
@@ -25,6 +26,8 @@ import { findFinding } from './decide';
  */
 
 const PROVIDERS: ProviderKind[] = ['disabled', 'ollama', 'gemini'];
+export const SANDBOXES = ['git', 'docker'] as const;
+export type SandboxKind = (typeof SANDBOXES)[number];
 const VERIFY_IGNORE_ENTRY = '.proofgate/verify/';
 
 export interface FixOptions {
@@ -39,11 +42,15 @@ export interface FixOptions {
   timeout?: number;
   noLinkNodeModules?: boolean;
   keepSandbox?: boolean;
+  /** `git` (ephemeral worktree, the default) or `docker` (hardened container). */
+  sandbox?: string;
 }
 
 export interface FixOverrides {
   /** Injected in tests instead of a real provider. */
   provider?: LLMProvider;
+  /** Injected in tests instead of a real sandbox runner. */
+  sandbox?: SandboxRunner;
 }
 
 export interface FixResult {
@@ -64,6 +71,17 @@ function makeProvider(kind: ProviderKind, env: NodeJS.ProcessEnv, model?: string
     return new GeminiProvider({ apiKey, model: model ?? env.GEMINI_MODEL });
   }
   return new DisabledProvider();
+}
+
+/**
+ * The runner for a `--sandbox` choice.
+ *
+ * `git` returns `undefined` on purpose: `verifyFinding` then uses its default
+ * ephemeral git-worktree sandbox, so the default path is exactly what it was.
+ */
+export function createSandboxRunner(kind: SandboxKind, rootDir: string, timeoutMs?: number): SandboxRunner | undefined {
+  if (kind === 'docker') return new DockerSandbox({ rootDir, timeoutMs });
+  return undefined;
 }
 
 function safeFileName(value: string): string {
@@ -117,6 +135,13 @@ export async function runFix(deps: CliDeps, id: string, options: FixOptions = {}
   }
   const kind = requested as ProviderKind;
 
+  const requestedSandbox = (options.sandbox ?? 'git').toLowerCase();
+  if (!SANDBOXES.includes(requestedSandbox as SandboxKind)) {
+    io.err(`--sandbox must be one of: ${SANDBOXES.join(', ')} (got "${options.sandbox}")`);
+    return { exitCode: 2 };
+  }
+  const sandboxKind = requestedSandbox as SandboxKind;
+
   let provider: LLMProvider;
   if (overrides.provider) {
     provider = overrides.provider;
@@ -141,10 +166,13 @@ export async function runFix(deps: CliDeps, id: string, options: FixOptions = {}
     return { exitCode: 2 };
   }
 
+  const sandbox = overrides.sandbox ?? createSandboxRunner(sandboxKind, rootDir, boundedNumber(options.timeout, 1));
+
   const result = await verifyFinding({
     rootDir,
     finding,
     provider,
+    ...(sandbox ? { sandbox } : {}),
     applyStagedDiff: options.staged ?? false,
     linkNodeModules: options.noLinkNodeModules !== true,
     maxRetries: boundedNumber(options.retries, 0),
@@ -210,6 +238,7 @@ export async function runFix(deps: CliDeps, id: string, options: FixOptions = {}
             symbolName: finding.symbolName,
           },
           provider: provider.name,
+          sandbox: sandboxKind,
           result,
           ...(patchPath ? { patchPath } : {}),
           ...(exploitPath ? { exploitPath } : {}),
@@ -225,6 +254,7 @@ export async function runFix(deps: CliDeps, id: string, options: FixOptions = {}
     io.out(`  finding   ${finding.id} — ${finding.title}`);
     io.out(`  location  ${finding.filePath}:${finding.startLine} — ${finding.symbolName}`);
     io.out(`  provider  ${provider.name}`);
+    io.out(`  sandbox   ${sandboxKind === 'docker' ? 'docker (network-less container)' : 'git (ephemeral worktree)'}`);
     io.out(`  attempts  ${result.attempts} (${result.durationMs} ms)`);
     io.out(`  summary   ${result.summary}`);
     for (const log of result.logs) {

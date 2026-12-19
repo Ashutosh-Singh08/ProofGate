@@ -1,0 +1,133 @@
+# ProofGate production stack (milestone 9).
+#
+# Usage (from the repository root):
+#   cp deploy/.env.example .env          # then fill it in
+#   docker compose --env-file .env -f deploy/compose.prod.yml config
+#   docker compose --env-file .env -f deploy/compose.prod.yml build
+#   docker compose --env-file .env -f deploy/compose.prod.yml run --rm migrate
+#   docker compose --env-file .env -f deploy/compose.prod.yml up -d
+#
+# Secrets live in `.env` (git-ignored at the repository root). The stack reads
+# them through `env_file`; only the two required values are pinned in
+# `environment:` so a missing value fails at compose time instead of at boot.
+# Optional variables (GitHub App, LLM provider, ...) are deliberately NOT
+# declared with empty defaults: the server validates its environment with zod
+# and an empty string is rejected just like a bad value.
+
+name: proofgate
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-proofgate}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-proofgate}
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "${POSTGRES_USER:-proofgate}" -d "${POSTGRES_DB:-proofgate}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--save', '60', '1']
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot migration job, driven by the server image's entrypoint flag.
+  #   docker compose ... run --rm migrate
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    image: proofgate-server:local
+    profiles: ['migrate']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '8080'
+    command: ['--migrate-only']
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    image: proofgate-server:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '8080'
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    ports:
+      - '${SERVER_PORT:-8080}:8080'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    image: proofgate-web:local
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      # The dashboard proxies to the API server-side (the session cookie is
+      # HttpOnly), so this URL only has to be reachable from this container.
+      PROOFGATE_API_URL: ${PROOFGATE_API_URL:-http://server:8080}
+      PROOFGATE_DEMO: ${PROOFGATE_DEMO:-0}
+    ports:
+      - '${WEB_PORT:-3000}:3000'
+    healthcheck:
+      test:
+        ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  pgdata:
+  redisdata:

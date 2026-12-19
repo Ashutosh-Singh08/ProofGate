@@ -23,6 +23,18 @@ export { WORKTREE_TTL_MS, WorktreeSandbox } from './sandbox/worktree-sandbox';
 export type { WorktreeSandboxOptions } from './sandbox/worktree-sandbox';
 
 export {
+  CONTAINER_PRISTINE,
+  CONTAINER_SCRATCH,
+  DEFAULT_SANDBOX_IMAGE,
+  DOCKER_SANDBOX_TTL_MS,
+  DockerSandbox,
+  SANDBOX_ID_LABEL,
+  SANDBOX_LABEL,
+  containerEnv,
+} from './sandbox/docker-sandbox';
+export type { DepsInfo, DepsState, DockerSandboxHandle, DockerSandboxOptions } from './sandbox/docker-sandbox';
+
+export {
   ADVISORY_FALLBACK,
   DEFAULT_LLM_TIMEOUT_MS,
   DisabledProvider,
