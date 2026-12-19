@@ -39,7 +39,10 @@ export const nosqliRule: CoreRule = {
         const dangerous = hit.containerArg || FILTER_METHODS.has(method);
         if (!dangerous) continue;
 
-        const uncertain = hit.taint === 'UNKNOWN' || !hit.containerArg;
+        // Only a whole request object (or a literal embedding one) can carry
+        // operator objects such as { $ne: null } with certainty. A scalar
+        // request value inside a filter is reported for review instead.
+        const certain = (hit.argIsSourceContainer === true || hit.argContainsContainer === true) && hit.taint === 'TAINTED';
 
         findings.push(
           makeFinding(ctx, {
@@ -58,10 +61,10 @@ export const nosqliRule: CoreRule = {
             },
             hit,
             route: run.route,
-            status: uncertain ? 'needs_human_review' : undefined,
+            status: certain ? undefined : 'needs_human_review',
             evidence: [
               `route ${run.route.method} ${run.route.path} passes request data into ${hit.callee}`,
-              hit.containerArg
+              certain
                 ? 'the entire request object is used as a query filter, so $ne/$gt operators can be injected'
                 : `a request value is used inside a ${method}() filter and could be an operator object`,
             ],

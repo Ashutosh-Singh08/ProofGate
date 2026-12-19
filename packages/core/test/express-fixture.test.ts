@@ -87,9 +87,18 @@ describe('SQL injection rule', () => {
 describe('NoSQL injection rule', () => {
   it('flags a whole request object used as a query filter', () => {
     const nosqli = findingsFor('nosqli');
-    expect(nosqli).toHaveLength(1);
-    expect(nosqli[0]!.filePath).toBe('src/routes/search.js');
-    expect(nosqli[0]!.gateAction).toBe('BLOCK');
+    const certain = nosqli.filter((finding) => finding.filePath === 'src/routes/search.js');
+    expect(certain).toHaveLength(1);
+    expect(certain[0]!.gateAction).toBe('BLOCK');
+    expect(certain[0]!.severity).toBe('CRITICAL');
+  });
+
+  it('downgrades a scalar request value inside a filter to human review', () => {
+    const nosqli = findingsFor('nosqli');
+    const uncertain = nosqli.filter((finding) => finding.filePath === 'src/routes/orders.js');
+    expect(uncertain).toHaveLength(1);
+    expect(uncertain[0]!.status).toBe('needs_human_review');
+    expect(uncertain[0]!.gateAction).toBe('WARN');
   });
 
   it('does not flag the zod-validated query', () => {

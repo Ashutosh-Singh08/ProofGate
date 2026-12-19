@@ -93,6 +93,16 @@ export interface ScanCounts {
   pass: number;
 }
 
+/** What decision memory did to this scan's findings (milestone 3, additive). */
+export interface DecisionSummary {
+  /** Findings silenced by an active decision. */
+  suppressed: number;
+  /** Decisions suspended because the code they described changed. */
+  drifted: number;
+  /** Decisions that expired, were revoked, or claimed a fix that did not hold. */
+  resurfaced: number;
+}
+
 export interface ScanResult {
   rootDir: string;
   mode: ScanMode;
@@ -110,6 +120,8 @@ export interface ScanResult {
   cacheHits: number;
   cacheMisses: number;
   counts: ScanCounts;
+  /** Present when decision memory was consulted. */
+  decisionSummary?: DecisionSummary;
   /** Decided by rule severities; present when non-PASS. */
   gateReason: string;
 }

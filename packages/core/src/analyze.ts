@@ -13,8 +13,10 @@ import { getChangedFiles, planContext } from './analysis/context-planner';
 import { FunctionAnalyzer } from './analysis/function-analyzer';
 import { ALL_RULES } from './analysis/rules';
 import { buildRouteRuns, createRuleContext, enabledRules } from './analysis/rules/rule-context';
-import { computeSummaries } from './analysis/summary-engine';
+import { computeSummaries, type SummaryCacheHooks } from './analysis/summary-engine';
+import { AstCache, buildFileCacheKeys, fingerprintConfig, resolveCacheDir } from './cache/ast-cache';
 import { indexRepository } from './indexers/index-repo';
+import { applyDecisions, DecisionStore, defaultDecisionsPath } from './memory/decision-store';
 
 export interface LoadedConfig {
   config: ProofGateConfig;
@@ -104,8 +106,37 @@ export function analyze(options: ScanOptions): ScanResult {
   }
 
   const analyzer = new FunctionAnalyzer(env);
-  computeSummaries(env, analyzer, repo.callGraph, scope);
-  progress(`summaries computed for ${env.summaries.size} functions (+${Date.now() - started}ms)`);
+
+  // --- content-addressed summary cache (opt-in through `.proofgate/`) ---
+  const cacheDir = resolveCacheDir(options.rootDir, options.cacheDir);
+  let cache: AstCache | null = null;
+  let cacheHooks: SummaryCacheHooks | undefined;
+  if (cacheDir) {
+    cache = AstCache.open(cacheDir);
+    if (cache.recovered) progress(`ast cache was corrupt; rebuilt from scratch`);
+
+    const functionFilePath = new Map<string, string>();
+    for (const ref of env.functions.values()) functionFilePath.set(ref.id, ref.relPath);
+
+    const keys = buildFileCacheKeys({
+      fileIRs: repo.fileIRs,
+      callGraph: repo.callGraph,
+      functionFilePath,
+      inContext: plan.inContext,
+      configFingerprint: fingerprintConfig(config),
+    });
+
+    cacheHooks = {
+      keyFor: (relPath) => keys.get(relPath),
+      read: (key) => cache!.read(key),
+      write: (key, entry) => cache!.write(key, entry),
+    };
+  }
+
+  const summaryStats = computeSummaries(env, analyzer, repo.callGraph, scope, cacheHooks);
+  progress(
+    `summaries computed for ${env.summaries.size} functions (cache ${summaryStats.hits} hit / ${summaryStats.misses} miss) (+${Date.now() - started}ms)`,
+  );
 
   const contextRoutes = routes.filter((route) => plan.inContext.has(route.filePath));
   const routeRuns = buildRouteRuns(env, analyzer, contextRoutes);
@@ -122,7 +153,14 @@ export function analyze(options: ScanOptions): ScanResult {
   });
 
   const rules = enabledRules(ALL_RULES, config, options.onlyRules);
-  const findings = dedupeFindings(rules.flatMap((rule) => rule.run(context))).sort(compareFindings);
+  const rawFindings = dedupeFindings(rules.flatMap((rule) => rule.run(context)));
+
+  // --- decision memory: suppress what was reviewed, resurface what drifted ---
+  const decisionsPath =
+    options.decisionsPath === null ? null : (options.decisionsPath ?? defaultDecisionsPath(options.rootDir));
+  const store = DecisionStore.open(decisionsPath);
+  const applied = applyDecisions(rawFindings, store);
+  const findings = applied.findings.sort(compareFindings);
 
   const counts = { block: 0, warn: 0, pass: 0 };
   for (const finding of findings) {
@@ -139,7 +177,23 @@ export function analyze(options: ScanOptions): ScanResult {
         ? `${counts.warn} warning(s) need review`
         : 'no findings';
 
-  const warnings = [...loaded.warnings, ...changed.warnings, ...plan.warnings, ...repo.warnings];
+  if (cache) cache.save();
+
+  const warnings = [
+    ...loaded.warnings,
+    ...changed.warnings,
+    ...plan.warnings,
+    ...repo.warnings,
+    // Partial-AST warnings for the files actually analysed.
+    ...repo.fileIRs
+      .filter((fileIR) => plan.inContext.has(fileIR.filePath))
+      .flatMap((fileIR) => fileIR.warnings.map((warning) => `${fileIR.filePath}: ${warning}`)),
+    ...applied.warnings,
+    ...(cache ? cache.warnings : []),
+    ...(applied.drifted.length > 0
+      ? [`${applied.drifted.length} decision(s) suspended because the code changed since they were made`]
+      : []),
+  ];
 
   return {
     rootDir: options.rootDir,
@@ -153,9 +207,14 @@ export function analyze(options: ScanOptions): ScanResult {
     findings,
     contextTrace: plan.trace,
     warnings,
-    cacheHits: 0,
-    cacheMisses: 0,
+    cacheHits: summaryStats.hits,
+    cacheMisses: summaryStats.misses,
     counts,
+    decisionSummary: {
+      suppressed: applied.suppressed.length,
+      drifted: applied.drifted.length,
+      resurfaced: applied.resurfaced.length,
+    },
     gateReason,
   };
 }

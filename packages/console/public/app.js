@@ -5,6 +5,7 @@
   const state = {
     meta: null,
     result: null,
+    lastPayload: null,
     selectedId: null,
     selectedStep: null,
     filters: {
@@ -78,6 +79,27 @@
     return body.result;
   }
 
+  /** Re-runs the last scan and returns a rendered report (SARIF / Markdown). */
+  async function requestReport(format) {
+    const payload = { ...(state.lastPayload ?? {}), format };
+    const response = await fetch('/api/report', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      let message = `report failed (${response.status})`;
+      try {
+        message = JSON.parse(text).error || message;
+      } catch {
+        /* keep the generic message */
+      }
+      throw new Error(message);
+    }
+    return text;
+  }
+
   /* ------------------------------------------------------------ rendering */
 
   function renderQuickPicks() {
@@ -129,6 +151,13 @@
       card('Files read', `${result.filesRead} / ${result.filesTotal}`),
       card('Routes scanned', String(result.routesScanned ?? 0)),
       card('Context cap', `${result.contextTrace.length} files`),
+      card('Summary cache', `${result.cacheHits ?? 0} hit / ${result.cacheMisses ?? 0} miss`),
+      card(
+        'Decisions',
+        result.decisionSummary
+          ? `${result.decisionSummary.suppressed} suppressed · ${result.decisionSummary.drifted} drifted`
+          : '—',
+      ),
     );
   }
 
@@ -291,6 +320,7 @@
         kvRow('ast hash', finding.astHash),
         kvRow('route id', finding.routeId ?? '—'),
         kvRow('sink', finding.sinkType ?? '—'),
+        kvRow('decision', finding.decisionId ?? '—'),
       ])),
     );
 
@@ -404,17 +434,56 @@
 
   /* -------------------------------------------------------------- events */
 
-  function downloadJson() {
-    if (!state.result) return;
-    const blob = new Blob([JSON.stringify(state.result, null, 2)], { type: 'application/json' });
+  function downloadBlob(text, fileName, type) {
+    const blob = new Blob([text], { type });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = 'proofgate-scan.json';
+    anchor.download = fileName;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
+  }
+
+  function downloadJson() {
+    if (!state.result) return;
+    downloadBlob(JSON.stringify(state.result, null, 2), 'proofgate-scan.json', 'application/json');
+  }
+
+  async function downloadSarif() {
+    const button = document.getElementById('download-sarif');
+    button.disabled = true;
+    setStatus('rendering SARIF (re-running the scan)…', false);
+    try {
+      const sarif = await requestReport('sarif');
+      downloadBlob(sarif, 'proofgate.sarif', 'application/sarif+json');
+      setStatus('SARIF downloaded', false);
+    } catch (error) {
+      setStatus(`SARIF failed: ${error.message}`, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function copyMarkdown() {
+    const button = document.getElementById('copy-markdown');
+    button.disabled = true;
+    setStatus('rendering PR comment (re-running the scan)…', false);
+    try {
+      const markdown = await requestReport('markdown');
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(markdown);
+        setStatus('PR comment copied to the clipboard', false);
+      } else {
+        downloadBlob(markdown, 'proofgate-comment.md', 'text/markdown');
+        setStatus('clipboard unavailable — downloaded proofgate-comment.md instead', false);
+      }
+    } catch (error) {
+      setStatus(`PR comment failed: ${error.message}`, true);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function handleScan(event) {
@@ -427,13 +496,17 @@
     setStatus(`scanning ${rootDir} (${mode})…`, false);
 
     try {
-      const result = await runScan({ rootDir, mode });
+      const payload = { rootDir, mode };
+      const result = await runScan(payload);
       state.result = result;
+      state.lastPayload = payload;
       state.selectedId = result.findings[0]?.id ?? null;
       state.selectedStep = null;
 
       document.getElementById('layout').hidden = false;
       document.getElementById('download').disabled = false;
+      document.getElementById('download-sarif').disabled = false;
+      document.getElementById('copy-markdown').disabled = false;
       renderSummary();
       renderFilters();
       renderFindings();
@@ -452,6 +525,8 @@
   async function init() {
     document.getElementById('scan-form').addEventListener('submit', handleScan);
     document.getElementById('download').addEventListener('click', downloadJson);
+    document.getElementById('download-sarif').addEventListener('click', downloadSarif);
+    document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);
 
     try {
       state.meta = await loadMeta();

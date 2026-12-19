@@ -40,8 +40,15 @@ interface LoopContext {
   after: CFGBlock;
 }
 
+export interface BuildCFGOptions {
+  /** Extra validator call names treated as early-return sanitizers. */
+  sanitizerCalls?: string[];
+}
+
 class Builder {
   blocks: CFGBlock[] = [];
+
+  constructor(public readonly options: BuildCFGOptions = {}) {}
 
   newBlock(kind: CFGBlock['kind'] = 'normal'): CFGBlock {
     const block: CFGBlock = {
@@ -187,7 +194,12 @@ function emitIf(
 
   const thenTerminates = thenOpen.length === 0;
   const elseTerminates = elseOpen.length === 0;
-  const flags = guardEdgeFlags(statement.expression, thenTerminates, elseTerminates);
+  const flags = guardEdgeFlags(
+    statement.expression,
+    thenTerminates,
+    elseTerminates,
+    builder.options.sanitizerCalls ?? [],
+  );
 
   branch.edges.push({ to: thenEntry.id, kind: 'true', flags: flags.onTrue });
   branch.edges.push({ to: elseEntry.id, kind: 'false', flags: flags.onFalse });
@@ -336,8 +348,8 @@ function emitSwitch(
  * collect state without searching. Early-return dominance is encoded as edge
  * flags (`authGuarded`, `sanitized`) rather than a separate dominance pass.
  */
-export function buildCFG(fn: ts.FunctionLikeDeclaration): FunctionCFG {
-  const builder = new Builder();
+export function buildCFG(fn: ts.FunctionLikeDeclaration, options: BuildCFGOptions = {}): FunctionCFG {
+  const builder = new Builder(options);
   const entry = builder.newBlock('entry');
   const exit = builder.newBlock('exit');
 

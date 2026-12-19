@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import ts from 'typescript';
 import type { CallGraph, FileIR, FunctionNode, ProofGateConfig, RepoIR, RouteNode, SinkNode } from '@proofgate/types';
 import { createProgramContext, type ProgramContext } from '../adapters/ts-program';
@@ -11,6 +13,40 @@ import { recognizeExpress } from './express-recognizer';
 import { buildFunctionRegistry } from './function-registry';
 import { buildImportMap } from './import-map';
 import { recognizeNext } from './nextjs-recognizer';
+import { scanConfigIssues, scanDockerfile } from './config-scanner';
+import { scanSecrets } from './secret-scanner';
+
+/** Dockerfiles are plain text, so they are found and read separately. */
+function findDockerfiles(rootDir: string): Array<{ absPath: string; relPath: string }> {
+  const found: Array<{ absPath: string; relPath: string }> = [];
+  const skip = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage']);
+  const stack: string[] = [rootDir];
+  let depth = 0;
+
+  while (stack.length > 0 && depth < 4000) {
+    const dir = stack.pop()!;
+    depth += 1;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (skip.has(entry.name) || entry.name.startsWith('.')) continue;
+        stack.push(path.join(dir, entry.name));
+        continue;
+      }
+      if (entry.isFile() && /^Dockerfile(\..+)?$/i.test(entry.name)) {
+        const absPath = path.join(dir, entry.name);
+        found.push({ absPath, relPath: path.relative(rootDir, absPath).split(path.sep).join('/') });
+      }
+    }
+  }
+
+  return found;
+}
 
 export interface IndexOptions {
   rootDir: string;
@@ -111,12 +147,30 @@ function buildRepo(env: Env, program: ProgramContext, routes: RouteNode[], callG
       functions,
       imports: importMap?.edges ?? [],
       sinks: collectSinks(env, sourceFile, relPath),
-      secrets: [],
-      configIssues: [],
+      secrets: scanSecrets(sourceFile, relPath),
+      configIssues: scanConfigIssues(sourceFile, relPath),
       partial: syntaxErrors > 0,
       warnings: syntaxErrors > 0 ? [`${syntaxErrors} syntax error(s); analysed with partial AST recovery`] : [],
     });
   }
+
+  for (const dockerfile of findDockerfiles(env.rootDir)) {
+    const text = fs.readFileSync(dockerfile.absPath, 'utf8');
+    fileIRs.push({
+      filePath: dockerfile.relPath,
+      contentHash: sha256(text),
+      routes: [],
+      serverActions: [],
+      functions: [],
+      imports: [],
+      sinks: [],
+      secrets: [],
+      configIssues: scanDockerfile(text, dockerfile.relPath),
+      warnings: [],
+    });
+  }
+
+  fileIRs.sort((a, b) => a.filePath.localeCompare(b.filePath));
 
   return {
     rootDir: env.rootDir,

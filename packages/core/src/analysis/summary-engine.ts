@@ -86,6 +86,22 @@ function computeSummary(env: Env, analyzer: FunctionAnalyzer, ref: FunctionRef, 
   return entry;
 }
 
+/** Optional persistence hook for summaries (see `cache/ast-cache.ts`). */
+export interface SummaryCacheHooks {
+  /** Cache key for the file a function lives in; `undefined` = do not cache. */
+  keyFor(relPath: string): string | undefined;
+  /** Cached summaries for a key, or `undefined` on a miss. */
+  read(key: string): ReadonlyMap<string, SummaryEntry> | undefined;
+  write(key: string, entry: SummaryEntry): void;
+}
+
+export interface SummaryStats {
+  /** Functions whose summary came from the cache. */
+  hits: number;
+  /** Functions that were re-analysed. */
+  misses: number;
+}
+
 /**
  * Bottom-up interprocedural summaries.
  *
@@ -97,16 +113,32 @@ function computeSummary(env: Env, analyzer: FunctionAnalyzer, ref: FunctionRef, 
  * When `scope` is provided (bounded context window), functions outside it are
  * not summarised; calls into them widen to UNKNOWN, which the rules report as
  * "needs human review" rather than silently passing.
+ *
+ * With `cache`, a component whose every function has a valid cached summary is
+ * reused wholesale; otherwise the whole component is recomputed, so a cached
+ * value never mixes with a fresh one inside an SCC fixpoint.
  */
 export function computeSummaries(
   env: Env,
   analyzer: FunctionAnalyzer,
   callGraph: CallGraph,
   scope?: Set<string>,
-): void {
+  cache?: SummaryCacheHooks,
+): SummaryStats {
+  const stats: SummaryStats = { hits: 0, misses: 0 };
+
   for (const component of callGraph.sccs) {
     const scoped = scope ? component.filter((id) => scope.has(id)) : component;
     if (scoped.length === 0) continue;
+
+    const refs = scoped
+      .map((id) => env.functions.get(id))
+      .filter((ref): ref is FunctionRef => Boolean(ref) && Boolean(ref!.node.body));
+
+    if (cache && refs.length > 0 && loadFromCache(env, cache, refs)) {
+      stats.hits += refs.length;
+      continue;
+    }
 
     let changed = true;
     let iteration = 0;
@@ -138,5 +170,36 @@ export function computeSummaries(
         }
       }
     }
+
+    stats.misses += refs.length;
+
+    if (cache) {
+      for (const ref of refs) {
+        const key = cache.keyFor(ref.relPath);
+        const summary = env.summaries.get(ref.id);
+        if (key && summary) cache.write(key, summary);
+      }
+    }
   }
+
+  return stats;
+}
+
+/** Reuse a whole component from the cache, or fail atomically. */
+function loadFromCache(env: Env, cache: SummaryCacheHooks, refs: FunctionRef[]): boolean {
+  const loaded: SummaryEntry[] = [];
+
+  for (const ref of refs) {
+    const key = cache.keyFor(ref.relPath);
+    if (!key) return false;
+    const entry = cache.read(key)?.get(ref.id);
+    if (!entry) return false;
+    loaded.push(entry);
+  }
+
+  for (const entry of loaded) {
+    // Copy: the caller owns what it puts into `env.summaries`.
+    env.summaries.set(entry.functionId, structuredClone(entry));
+  }
+  return true;
 }

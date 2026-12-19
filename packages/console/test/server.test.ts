@@ -64,7 +64,18 @@ describe('console server', () => {
     expect(body.defaultRoot).toBe(fixture);
     expect(body.fixtures).toContain(fixture);
     expect(body.rules.map((rule) => rule.id)).toEqual(
-      expect.arrayContaining(['sqli', 'nosqli', 'auth', 'cmd-exec']),
+      expect.arrayContaining([
+        'sqli',
+        'nosqli',
+        'auth',
+        'cmd-exec',
+        'ssrf',
+        'path-traversal',
+        'redirect',
+        'idor',
+        'secrets',
+        'config',
+      ]),
     );
   });
 
@@ -106,16 +117,58 @@ describe('console server', () => {
     expect(result.routesScanned).toBeGreaterThan(0);
     expect(result.contextTrace.length).toBe(result.filesRead);
 
-    const finding = result.findings[0];
+    // Secrets/config findings are file-level and have no attack path, so the
+    // path assertion uses a finding that is reachable from a route.
+    const finding = result.findings.find((candidate: { routeId?: string }) => Boolean(candidate.routeId));
+    expect(finding).toBeDefined();
     expect(finding.attackPath.length).toBeGreaterThan(1);
     expect(finding.remediation.length).toBeGreaterThan(0);
     expect(finding.astHash).toMatch(/^[a-f0-9]{64}$/);
+
+    for (const entry of result.findings) {
+      expect(entry.remediation.length).toBeGreaterThan(0);
+      expect(entry.astHash).toMatch(/^[a-f0-9]{64}$/);
+    }
   });
 
   it('supports rule filtering', async () => {
     const { body } = await postJson('/api/scan', { rootDir: fixture, mode: 'full', onlyRules: ['sqli'] });
     expect(body.result.findings.length).toBeGreaterThan(0);
     expect(body.result.findings.every((finding: { ruleId: string }) => finding.ruleId === 'sqli')).toBe(true);
+  });
+
+  it('renders a SARIF 2.1.0 report', async () => {
+    const response = await fetch(`${started.url}/api/report`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rootDir: fixture, mode: 'full', format: 'sarif' }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('sarif+json');
+
+    const sarif = (await response.json()) as { version: string; runs: Array<{ results: unknown[] }> };
+    expect(sarif.version).toBe('2.1.0');
+    expect(sarif.runs[0]!.results.length).toBeGreaterThan(0);
+  });
+
+  it('renders an idempotent PR comment', async () => {
+    const response = await fetch(`${started.url}/api/report`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rootDir: fixture, mode: 'full', format: 'markdown' }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/markdown');
+
+    const markdown = await response.text();
+    expect(markdown.startsWith('<!-- proofgate:pr-comment -->')).toBe(true);
+    expect(markdown).toContain('ProofGate security gate');
+  });
+
+  it('rejects a report request for a path that is not a directory', async () => {
+    const { status, body } = await postJson('/api/report', { rootDir: path.join(fixture, 'package.json') });
+    expect(status).toBe(400);
+    expect(body.error).toContain('not a directory');
   });
 
   it('rejects a path that is not a directory', async () => {

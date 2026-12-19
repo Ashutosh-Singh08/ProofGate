@@ -57,7 +57,11 @@
 
     <footer class="footer">
       <span id="engine-info" class="muted">ProofGate engine &middot; local console</span>
-      <button type="button" id="download" disabled>Download JSON</button>
+      <div class="footer-actions">
+        <button type="button" id="download" disabled>Download JSON</button>
+        <button type="button" id="download-sarif" disabled>Download SARIF</button>
+        <button type="button" id="copy-markdown" disabled>Copy PR comment</button>
+      </div>
     </footer>
 
     <script src="/app.js"></script>

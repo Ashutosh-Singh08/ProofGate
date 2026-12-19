@@ -18,10 +18,20 @@ export class AnalysisState {
 }
 
 export function joinValue(a: TaintValue, b: TaintValue): TaintValue {
+  const embedsContainer = Boolean(a.embedsContainer || b.embedsContainer);
+  const containerKind =
+    a.containerKind && b.containerKind
+      ? a.containerKind === b.containerKind
+        ? a.containerKind
+        : 'literal'
+      : a.containerKind ?? b.containerKind;
+
   if (a.state === b.state) {
     return {
       state: a.state,
       isContainer: a.isContainer || b.isContainer,
+      containerKind,
+      embedsContainer,
       origin: TAINT_RANK[a.state] >= TAINT_RANK[b.state] ? a.origin ?? b.origin : b.origin ?? a.origin,
     };
   }
@@ -30,6 +40,8 @@ export function joinValue(a: TaintValue, b: TaintValue): TaintValue {
   return {
     state: winner.state,
     isContainer: winner.isContainer || loser.isContainer,
+    containerKind,
+    embedsContainer,
     origin: winner.origin ?? loser.origin,
   };
 }
@@ -115,6 +127,8 @@ export function lookupValue(state: AnalysisState, key: string): TaintValue {
     const found = state.values.get(prefix);
     if (!found) continue;
     if (found.state === 'UNTAINTED') return UNTAINTED_VALUE;
+    // A property of a container is a scalar: it can no longer carry operator
+    // objects, so container-ness is dropped here.
     return { state: found.state, isContainer: false, origin: found.origin };
   }
 

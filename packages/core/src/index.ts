@@ -8,6 +8,19 @@
 export { analyze, analyzeRange, analyzeRepo, analyzeStagedDiff, loadConfig } from './analyze';
 export type { LoadedConfig } from './analyze';
 
+export { computeSummaries } from './analysis/summary-engine';
+export type { SummaryCacheHooks, SummaryStats } from './analysis/summary-engine';
+
+export { ANALYZER_VERSION, AstCache, buildFileCacheKeys, fingerprintConfig, resolveCacheDir } from './cache/ast-cache';
+
+export { applyDecisions, DecisionStore, defaultDecisionsPath, loadDecisions } from './memory/decision-store';
+export type { ApplyDecisionsOptions, ApplyDecisionsResult, LoadedDecisions, NewDecision } from './memory/decision-store';
+
+export { SARIF_VERSION, toSarif, toSarifJson } from './reporters/sarif';
+export type { SarifLog, SarifResult, SarifRule } from './reporters/sarif';
+export { PR_COMMENT_MARKER, toMarkdown } from './reporters/markdown';
+export type { MarkdownOptions } from './reporters/markdown';
+
 export { indexRepository } from './indexers/index-repo';
 export type { IndexOptions, IndexResult } from './indexers/index-repo';
 
@@ -17,7 +30,6 @@ export type { ProgramContext, ProgramContextOptions } from './adapters/ts-progra
 export { buildCFG } from './analysis/cfg-builder';
 export type { CFGBlock, CFGEdge, FunctionCFG } from './analysis/cfg-builder';
 export { FunctionAnalyzer } from './analysis/function-analyzer';
-export { computeSummaries } from './analysis/summary-engine';
 export { getChangedFiles, planContext } from './analysis/context-planner';
 export { classifySink } from './analysis/sinks';
 export { matchSanitizer } from './analysis/sanitizers';

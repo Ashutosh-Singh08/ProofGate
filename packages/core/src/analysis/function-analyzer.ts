@@ -120,7 +120,7 @@ export class FunctionAnalyzer {
       maxVisits: 0,
     };
 
-    const cfg = buildCFG(ref.node);
+    const cfg = buildCFG(ref.node, { sanitizerCalls: this.env.config.sanitizerCalls });
     const entryState = new AnalysisState();
     this.seed(entryState, ref, sources);
 
@@ -214,12 +214,22 @@ export class FunctionAnalyzer {
       if (source.kind === 'param') {
         const parameter = ref.node.parameters[source.index];
         if (!parameter) continue;
-        const value: TaintValue = { state: 'TAINTED', isContainer: source.container, origin };
+        const value: TaintValue = {
+          state: 'TAINTED',
+          isContainer: source.container,
+          containerKind: source.container ? 'source' : undefined,
+          origin,
+        };
         this.bindName(parameter.name, value, undefined, state);
         continue;
       }
 
-      state.values.set(source.key, { state: 'TAINTED', isContainer: source.container, origin });
+      state.values.set(source.key, {
+        state: 'TAINTED',
+        isContainer: source.container,
+        containerKind: source.container ? 'source' : undefined,
+        origin,
+      });
     }
   }
 
@@ -399,29 +409,46 @@ export class FunctionAnalyzer {
 
     if (ts.isObjectLiteralExpression(node)) {
       let result = UNTAINTED_VALUE;
+      let embedsContainer = false;
       for (const property of node.properties) {
+        let propertyValue: TaintValue | null = null;
         if (ts.isPropertyAssignment(property)) {
-          result = joinValue(result, this.evalExpr(property.initializer, state, ctx));
+          propertyValue = this.evalExpr(property.initializer, state, ctx);
         } else if (ts.isShorthandPropertyAssignment(property)) {
-          result = joinValue(result, lookupValue(state, property.name.text));
+          propertyValue = lookupValue(state, property.name.text);
         } else if (ts.isSpreadAssignment(property)) {
-          result = joinValue(result, this.evalExpr(property.expression, state, ctx));
-        } else if (ts.isMethodDeclaration(property) || ts.isGetAccessorDeclaration(property)) {
-          // Methods are analysed separately; nothing to join here.
+          propertyValue = this.evalExpr(property.expression, state, ctx);
         }
+        if (!propertyValue) continue;
+        result = joinValue(result, propertyValue);
+        if (propertyValue.isContainer) embedsContainer = true;
       }
-      return { state: result.state, isContainer: true, origin: result.origin };
+      return {
+        state: result.state,
+        isContainer: true,
+        containerKind: 'literal',
+        embedsContainer,
+        origin: result.origin,
+      };
     }
 
     if (ts.isArrayLiteralExpression(node)) {
       let result = UNTAINTED_VALUE;
+      let embedsContainer = false;
       for (const element of node.elements) {
-        result = joinValue(
-          result,
-          ts.isSpreadElement(element) ? this.evalExpr(element.expression, state, ctx) : this.evalExpr(element, state, ctx),
-        );
+        const elementValue = ts.isSpreadElement(element)
+          ? this.evalExpr(element.expression, state, ctx)
+          : this.evalExpr(element, state, ctx);
+        result = joinValue(result, elementValue);
+        if (elementValue.isContainer) embedsContainer = true;
       }
-      return { state: result.state, isContainer: true, origin: result.origin };
+      return {
+        state: result.state,
+        isContainer: true,
+        containerKind: 'literal',
+        embedsContainer,
+        origin: result.origin,
+      };
     }
 
     if (ts.isSpreadElement(node)) return this.evalExpr(node.expression, state, ctx);
@@ -579,7 +606,8 @@ export class FunctionAnalyzer {
             this.pushHit(ctx, {
               ...hit,
               taint: value.state,
-              containerArg: value.isContainer,
+              // The callee's own record of the sink argument wins: it knows
+              // whether the value reaching the sink is a container.
               authGuarded: state.authGuarded && hit.authGuarded,
               fromParam: ctx.attribution,
               origin: value.origin ?? hit.origin,
@@ -746,6 +774,8 @@ export class FunctionAnalyzer {
         argIndex: index,
         taint: value.state,
         containerArg: value.isContainer,
+        argIsSourceContainer: value.containerKind === 'source',
+        argContainsContainer: value.embedsContainer === true,
         authGuarded: state.authGuarded,
         sinkFunctionId: ctx.ref.id,
         fromParam: ctx.attribution,

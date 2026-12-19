@@ -47,20 +47,58 @@ export function fallbackCompilerOptions(): ts.CompilerOptions {
   };
 }
 
-function readTsconfig(tsconfigPath: string): { options: ts.CompilerOptions; warnings: string[] } | null {
+interface LoadedTsconfig {
+  options: ts.CompilerOptions;
+  warnings: string[];
+  /** False when the file could not be read/parsed and defaults are used. */
+  parsed: boolean;
+}
+
+/**
+ * Read a tsconfig without ever throwing.
+ *
+ * TypeScript itself can throw (a "Debug Failure" on some malformed configs), so
+ * every call is guarded: a config we cannot parse must never take the scan
+ * down with it.
+ */
+function readTsconfig(tsconfigPath: string): LoadedTsconfig | null {
   if (!fs.existsSync(tsconfigPath)) return null;
-  const read = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+  const name = path.basename(tsconfigPath);
+
+  let read: ReturnType<typeof ts.readConfigFile>;
+  try {
+    read = ts.readConfigFile(path.normalize(tsconfigPath), ts.sys.readFile);
+  } catch (error) {
+    return {
+      options: fallbackCompilerOptions(),
+      warnings: [`could not parse ${name}: ${(error as Error).message.split('\n')[0]}; using default compiler options`],
+      parsed: false,
+    };
+  }
+
   if (read.error) {
     return {
       options: fallbackCompilerOptions(),
-      warnings: [`invalid ${path.basename(tsconfigPath)}: ${ts.flattenDiagnosticMessageText(read.error.messageText, ' ')}`],
+      warnings: [`invalid ${name}: ${ts.flattenDiagnosticMessageText(read.error.messageText, ' ')}; using default compiler options`],
+      parsed: false,
     };
   }
-  const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(tsconfigPath));
-  const warnings = parsed.errors
-    .slice(0, 3)
-    .map((error) => `tsconfig: ${ts.flattenDiagnosticMessageText(error.messageText, ' ')}`);
-  return { options: parsed.options, warnings };
+
+  try {
+    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(tsconfigPath));
+    const warnings = parsed.errors
+      .slice(0, 3)
+      // "No inputs were found in config file" is expected: ProofGate discovers
+      // files itself, so a restrictive `include` must not hide code from it.
+      .map((error) => `tsconfig: ${ts.flattenDiagnosticMessageText(error.messageText, ' ')}`);
+    return { options: parsed.options, warnings, parsed: true };
+  } catch (error) {
+    return {
+      options: fallbackCompilerOptions(),
+      warnings: [`could not apply ${name}: ${(error as Error).message.split('\n')[0]}; using default compiler options`],
+      parsed: false,
+    };
+  }
 }
 
 /**
@@ -81,14 +119,17 @@ export function createProgramContext(opts: ProgramContextOptions): ProgramContex
   if (tsconfigPath) {
     const loaded = readTsconfig(tsconfigPath);
     if (loaded) {
-      options = { ...options, ...loaded.options };
-      usedTsconfig = loaded.warnings.length === 0;
-      warnings.push(...loaded.warnings);
-      if (!usedTsconfig) {
+      if (loaded.parsed) {
+        // Parsed options are advisory: ProofGate overrides everything that
+        // matters for analysis below, but keeps module/target conventions.
+        options = { ...options, ...loaded.options };
+        usedTsconfig = true;
+      } else {
         // Broken config: fall back to safe defaults entirely.
         options = fallbackCompilerOptions();
         usedTsconfig = false;
       }
+      warnings.push(...loaded.warnings);
     }
   }
 

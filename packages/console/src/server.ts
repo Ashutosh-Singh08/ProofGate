@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { ALL_RULES, analyze } from '@proofgate/core';
+import { ALL_RULES, analyze, toMarkdown, toSarifJson } from '@proofgate/core';
 import type { ScanMode } from '@proofgate/types';
 
 export interface ConsoleOptions {
@@ -107,11 +107,11 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       return;
     }
 
-    if (request.method === 'POST' && route === '/api/scan') {
+    if (request.method === 'POST' && (route === '/api/scan' || route === '/api/report')) {
       void (async (): Promise<void> => {
         try {
           const raw = await readBody(request);
-          const body = (raw ? JSON.parse(raw) : {}) as Partial<ScanRequest>;
+          const body = (raw ? JSON.parse(raw) : {}) as Partial<ScanRequest> & { format?: string };
           const rootDir = typeof body.rootDir === 'string' && body.rootDir.length > 0 ? body.rootDir : defaultRoot;
           const absolute = path.resolve(rootDir);
 
@@ -130,6 +130,21 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
             maxFiles: typeof body.maxFiles === 'number' ? body.maxFiles : undefined,
             maxDepth: typeof body.maxDepth === 'number' ? body.maxDepth : undefined,
           });
+
+          if (route === '/api/report') {
+            const format = body.format === 'markdown' ? 'markdown' : 'sarif';
+            const text = format === 'markdown' ? toMarkdown(result) : toSarifJson(result);
+            response.writeHead(200, {
+              'content-type':
+                format === 'markdown'
+                  ? 'text/markdown; charset=utf-8'
+                  : 'application/sarif+json; charset=utf-8',
+              'content-length': Buffer.byteLength(text),
+              'cache-control': 'no-store',
+            });
+            response.end(text);
+            return;
+          }
 
           sendJson(response, 200, { result });
         } catch (error) {

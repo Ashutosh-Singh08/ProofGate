@@ -2,24 +2,46 @@
 
 Deterministic, context-aware security gate for JavaScript/TypeScript backends — it **proves** a vulnerability with a failing exploit test and **proves** the fix with a passing one.
 
-> Status: milestones 1–2 of the PRD are implemented (monorepo + frozen contracts, offline analysis engine). See `docs/STATUS.md` for what is real today versus planned.
+> Status: milestones 1–3 of the PRD are implemented (monorepo + frozen contracts, offline analysis engine, all ten rules, SARIF/Markdown reporters, AST cache, decision memory, resilience suite). See `docs/STATUS.md` for what is real today versus planned.
 
 ## Quick start
 
 ```bash
 pnpm install
-pnpm build          # tsc -b across packages
-pnpm test           # unit + fixture tests
-pnpm typecheck      # build + type-check sources and tests
+pnpm build                # tsc -b across packages
+pnpm test                 # unit + fixture tests
+pnpm test:resilience      # chaos suite (broken syntax, cycles, corrupt cache, non-git, …)
+pnpm typecheck            # build + type-check sources and tests
 ```
 
 Scan a repository from Node:
 
 ```ts
-import { analyzeRepo, analyzeStagedDiff } from '@proofgate/core';
+import { analyzeRepo, analyzeStagedDiff, toSarif, toMarkdown } from '@proofgate/core';
 
 const result = analyzeStagedDiff({ rootDir: process.cwd() });
 console.log(result.gateStatus, result.findings.length, `${result.durationMs}ms`);
+
+const sarif = toSarif(result);          // SARIF 2.1.0
+const comment = toMarkdown(result);     // idempotent PR comment
+```
+
+Record a decision so a reviewed finding stops gating (it resurfaces automatically when the code changes):
+
+```ts
+import { DecisionStore } from '@proofgate/core';
+
+const store = DecisionStore.open('.proofgate/decisions.json');
+store.add({
+  ruleCwe: finding.cwe,
+  filePath: finding.filePath,
+  symbolName: finding.symbolName,
+  astHash: finding.astHash,
+  decisionType: 'accepted_risk',
+  rationale: 'internal-only endpoint, mTLS in front of it',
+  decidedBy: 'you',
+});
+store.save();
 ```
 
 Or open the local console and click through the findings:
@@ -34,7 +56,8 @@ node packages/console/dist/bin.js 4173   # http://127.0.0.1:4173
 | Package | Purpose |
 | --- | --- |
 | `@proofgate/types` | Frozen shared contracts (IR, findings, decisions, verification, events) + zod schemas |
-| `@proofgate/core` | Offline analysis engine: TypeScript Compiler API, CFG, taint, summaries, rules |
+| `@proofgate/core` | Offline analysis engine: TypeScript Compiler API, CFG, taint, summaries, ten rules, reporters, AST cache, decision memory |
+| `@proofgate/console` | Dependency-free local web UI over the engine |
 | `@proofgate/verifier` | Sandbox `FAIL -> PATCH -> PASS` verification + bounded advisory AI *(milestone 5)* |
 | `proofgate` (CLI) | `npx proofgate` commands and the pre-commit hook *(milestone 4)* |
 
@@ -49,7 +72,10 @@ discover files ──► ts.Program ──► FileIR (routes, functions, imports
                                      │
        route entry taint ──► CFG worklist (K = 10, widening) ──► sink hits
                                      │
-                              rules ──► findings ──► gate (BLOCK / WARN / PASS)
+                              rules ──► findings ──► decision memory ──► gate
+                          (AST-hashed, drift-aware)        │
+                                                            ▼
+                                           SARIF 2.1.0 / PR comment
 ```
 
 Design rules that never change:

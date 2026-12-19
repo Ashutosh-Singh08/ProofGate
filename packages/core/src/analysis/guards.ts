@@ -1,5 +1,8 @@
 import ts from 'typescript';
+import { exprKey } from './taint-state';
 import { memberPath, pathText } from '../util/ast';
+
+const VALIDATION_CALL_RE = /^(is|has|assert|validate|check|verify|ensure)[A-Z]/;
 
 /**
  * Guard detection: recognises the two early-return patterns ProofGate reasons
@@ -147,11 +150,44 @@ function containmentKeys(node: ts.Expression): string[] {
   return [receiverPath.join('.')];
 }
 
-export function analyzeGuardCondition(condition: ts.Expression): GuardAnalysis {
+export function analyzeGuardCondition(condition: ts.Expression, configured: string[] = []): GuardAnalysis {
   return {
     authLike: looksAuthLikeExpression(condition),
-    sanitizedKeys: containmentKeys(condition),
+    sanitizedKeys: [...containmentKeys(condition), ...validationKeys(condition, configured)],
   };
+}
+
+/**
+ * Validation helpers used as early-return guards:
+ *
+ *   if (!isAllowedUrl(url)) return res.status(400).send('bad');
+ *   if (!validateId(id)) throw new BadRequest();
+ *
+ * The surviving path is treated as sanitised for the arguments of the
+ * validator, which is how allow-list checks stop taint without a type change.
+ */
+export function validationKeys(condition: ts.Expression, configured: string[] = []): string[] {
+  const keys: string[] = [];
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const path = memberPath(node.expression);
+      const name = path?.[path.length - 1] ?? '';
+      const full = path?.join('.') ?? '';
+      const isConfigured = configured.some((pattern) => pattern === full || pattern === name);
+
+      if (isConfigured || VALIDATION_CALL_RE.test(name)) {
+        for (const argument of node.arguments) {
+          const key = exprKey(argument);
+          if (key) keys.push(key);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(condition);
+  return keys;
 }
 
 /**
@@ -162,8 +198,9 @@ export function guardEdgeFlags(
   condition: ts.Expression,
   thenTerminates: boolean,
   elseTerminates: boolean,
+  configured: string[] = [],
 ): { onTrue?: EdgeFlags; onFalse?: EdgeFlags } {
-  const { authLike, sanitizedKeys } = analyzeGuardCondition(condition);
+  const { authLike, sanitizedKeys } = analyzeGuardCondition(condition, configured);
   const result: { onTrue?: EdgeFlags; onFalse?: EdgeFlags } = {};
 
   if (!thenTerminates && !elseTerminates) return result;

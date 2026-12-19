@@ -19,8 +19,12 @@ export interface Origin {
 
 export interface TaintValue {
   state: TaintState;
-  /** True when the value is a whole attacker-controlled container (req.body, …). */
+  /** True when the value is a container (request object or object/array literal). */
   isContainer: boolean;
+  /** `source` = a request container such as `req.body`; `literal` = built in code. */
+  containerKind?: 'source' | 'literal';
+  /** True when a literal embeds a whole request container inside it. */
+  embedsContainer?: boolean;
   origin?: Origin;
 }
 
@@ -49,6 +53,10 @@ export interface SinkHit {
   taint: TaintState;
   /** `true` when the dangerous argument is a whole attacker-controlled container. */
   containerArg: boolean;
+  /** The argument itself is a request container (`req.query`, `req.body`, …). */
+  argIsSourceContainer?: boolean;
+  /** The argument is a literal that embeds a whole request container. */
+  argContainsContainer?: boolean;
   /** True when the sink was reached inside an auth-guarded region. */
   authGuarded: boolean;
   /** Function containing the sink, when known. */
