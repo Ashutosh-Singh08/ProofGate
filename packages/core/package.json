@@ -8,7 +8,7 @@
   "files": ["dist"],
   "scripts": {
     "build": "tsc -b tsconfig.json",
-    "typecheck": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:resilience": "vitest run --config vitest.resilience.config.ts"
   },

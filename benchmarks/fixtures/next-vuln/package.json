@@ -1,0 +1,10 @@
+{
+  "name": "next-vuln-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deliberately vulnerable Next.js App Router app used to measure ProofGate recall.",
+  "dependencies": {
+    "next": "^15.0.0",
+    "pg": "^8.11.0"
+  }
+}

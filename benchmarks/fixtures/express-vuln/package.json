@@ -1,0 +1,13 @@
+{
+  "name": "express-vuln-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deliberately vulnerable Express app used to measure ProofGate recall.",
+  "main": "src/app.js",
+  "dependencies": {
+    "express": "^4.19.2",
+    "mongoose": "^8.0.0",
+    "pg": "^8.11.0",
+    "zod": "^3.23.8"
+  }
+}
