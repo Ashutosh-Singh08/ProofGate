@@ -1,0 +1,12 @@
+{
+  "items": [
+    {
+      "id": "repo-demo-express",
+      "fullName": "proofgate-samples/express-vuln",
+      "role": "reviewer",
+      "lastScanAt": "2026-12-17T09:14:00.000Z",
+      "lastGateStatus": "BLOCK"
+    }
+  ],
+  "nextCursor": null
+}

@@ -374,6 +374,19 @@ This is a real recall gap in milestones 2–3, discovered by milestone 10 and re
 than smoothed over. `benchmarks/out/report.md` lists every missed ground-truth entry with the
 reason ("no rule emits this CWE" vs "rule exists but did not fire").
 
+**Reproduced in a minimal fixture** (same handler, only the registration shape differs):
+
+| shape | routes recognised | findings |
+| --- | --- | --- |
+| `var router = express.Router(); router.get(...); app.use('/api', router)` | 1 | `sqli`, `auth` |
+| `var router = require('express').Router(); router.get(...)` (dvna) | **0** | none |
+| `app.use('/api', function () { return router; }())` (factory mount) | 1, but **without the mount prefix and guards** | `sqli`, `auth` |
+| `module.exports = function (app) { app.get(...) }` (nodegoat) | **0** | none |
+
+So two of the three shapes silently drop every route (and therefore every taint-based finding);
+the factory mount keeps the route but loses its prefix and its mount guards, which can turn into
+false "missing auth" findings. Fixing this is the highest-value follow-up for recall.
+
 ### Adversarial evaluation
 
 Comment-injected (6 prompt-injection / fake-`nosec` / `proofgate:ignore` comments across 13 files)
@@ -403,6 +416,48 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
 - Fixture medians here (731 / 357 ms) are slower than the numbers quoted in milestone 3 because
   several agents and containers were running on the same machine; warm medians were 421.5 / 155 ms.
 
+## Milestone 8 — Next.js dashboard ✅
+
+`packages/web` (Next.js 15 App Router, React 19, @xyflow/react). It reads the HTTP contract in
+`docs/API.md`; it never touches Postgres.
+
+- **Routes:** `/` (hero, install guide, pre-loaded interactive attack-path explorer, benchmark
+  cards), `/login` (GitHub OAuth entry), `/dashboard` (keyset-paginated scan list, React Flow
+  attack-path graph, context-budget trace, live SSE verification runner), `/dashboard/memory`
+  (decision memory + `suspended_drift` queue, revoke/restore), `/dashboard/trends` (scans per day,
+  p50/p95 latency, CWE distribution, verification pass rate, SARIF export), plus
+  `/api/gate-proxy/[...path]` — a same-origin proxy that forwards the session cookie and streams SSE.
+- **Data layer:** `src/lib/api.ts` is a typed client with an injectable `fetch`; pages render
+  server-side. With no API listening the UI says so (`API unreachable — the scan list could not be
+  loaded`, proxy `502` with the documented error shape) instead of falling back to data.
+- **Demo mode** (`PROOFGATE_DEMO=1`): committed fixtures, a visible "Sample data — not your
+  repository" banner on every page, and read-only behaviour (mutations return `403`, buttons
+  disabled) rather than faked success.
+- **Provenance of the numbers:** benchmark cards only show values that exist in this repository
+  (three cards say "not measured"); demo scans/findings come from real `@proofgate/core` runs on
+  throw-away git copies of `benchmarks/fixtures/*`; demo decisions and the two verification jobs are
+  hand-written and labelled as samples in the UI.
+
+### Verified
+
+- `tsc --noEmit -p tsconfig.json`, `tsc -p tsconfig.test.json`, **90 vitest tests** (API client with
+  injected fetch, graph builder, trend maths, formatting, keyset cursors, SSE parsing, demo
+  fixtures/schema).
+- `next build` succeeds; `next start` returns **200** for `/`, `/login`, `/dashboard`,
+  `/dashboard/memory`, `/dashboard/trends` with and without demo mode.
+- Accessibility basics are in the markup (tablist/tabpanel with arrow keys, focusable attack-path
+  steps, detail panel).
+
+### Not verified
+
+- Nothing listened on `127.0.0.1:8080` during this work, so 401 handling, server-side keyset
+  pagination and real SSE verification streaming are covered by unit tests only.
+- GitHub OAuth was not exercised (only the rendered login URL was checked).
+- No headless browser: React Flow hydration and node-click interaction were not visually verified;
+  the server-rendered markup was.
+- The engine's attack paths in the fixtures contain no `guard`/`sanitizer` step, so those renderer
+  states are untested against real data.
+
 ## Test totals
 
 | Suite | Command | Tests |
@@ -413,6 +468,7 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
 | verifier | `pnpm --filter @proofgate/verifier run test` | 59 |
 | lsp | `pnpm --filter @proofgate/lsp run test` | 50 |
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
+| web | `pnpm --filter @proofgate/web run test` | 90 |
 | console | `pnpm --filter @proofgate/console run test` | 13 |
 | cli | `pnpm --filter proofgate run test` | 32 |
 
@@ -421,5 +477,4 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
 | Milestone | Content |
 | --- | --- |
 | 7 | Fastify server, Postgres, Redis/BullMQ, GitHub PR bot |
-| 8 | Next.js dashboard |
 | 9 | Docker sandbox + deployment |

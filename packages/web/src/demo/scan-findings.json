@@ -1,0 +1,4581 @@
+{
+  "scan-demo-1": {
+    "findings": [
+      {
+        "id": "CWE-89:b49553ddf918",
+        "ruleId": "sqli",
+        "cwe": "CWE-89",
+        "title": "SQL injection in GET /api/reports/reports",
+        "severity": "CRITICAL",
+        "cvssScore": 9.8,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "src/db.js",
+        "startLine": 7,
+        "endLine": 7,
+        "symbolName": "query",
+        "astHash": "be9a37922a8bb0a73267408f4542b9d55495228d2c65384823306eaadb0b7605",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/reports/reports",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/reports.js",
+            "line": 12,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/reports.js",
+            "line": 12
+          },
+          {
+            "step": 3,
+            "kind": "call",
+            "label": "call to query",
+            "detail": "argument 0 is passed into another function",
+            "filePath": "src/routes/reports.js",
+            "line": 14,
+            "symbol": "src/routes/reports.js#anonymous@12@12"
+          },
+          {
+            "step": 4,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/db.js",
+            "line": 7
+          }
+        ],
+        "evidence": [
+          "route GET /api/reports/reports (src/routes/reports.js:12) reaches pool.query",
+          "the whole request object is interpolated into the statement",
+          "pool.query is called with TAINTED data from req.query",
+          "reached through 1 function call(s): query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "src/routes/reports.js#GET:/api/reports/reports",
+        "remediation": "Use a parameterised query ($1 / ? / Prisma $queryRaw tagged template) or an ORM builder instead of string interpolation.",
+        "verificationStatus": "TYPE_AND_RESCAN_VERIFIED",
+        "patchDiff": "diff --git a/src/routes/reports.js b/src/routes/reports.js\nindex ce90902..7a1ed26 100644\n--- a/src/routes/reports.js\n+++ b/src/routes/reports.js\n@@ -1,17 +1,17 @@\n const express = require('express');\n+const { authMiddleware } = require('../middleware/auth');\n const { query } = require('../db');\n \n const router = express.Router();\n \n-/** Helper so the taint has to travel through one more function. */\n-function buildSortClause(column) {\n-  return `ORDER BY ${column}`;\n-}\n+const SORT_COLUMNS = new Set(['created_at', 'title']);\n \n-// VULNERABLE (CWE-89): request data interpolated into SQL, route is unauthenticated.\n-router.get('/reports', async (req, res) => {\n-  const sql = `SELECT * FROM reports ${buildSortClause(req.query.sort)}`;\n-  const result = await query(sql);\n+// SAFE: auth guard on the route, allow-listed sort column, parameterised filter.\n+router.get('/reports', authMiddleware, async (req, res) => {\n+  const column = SORT_COLUMNS.has(req.query.sort) ? req.query.sort : 'created_at';\n+  const result = await query(`SELECT * FROM reports ORDER BY ${column} WHERE id = $1`, [\n+    req.query.id,\n+  ]);\n   return res.json(result.rows);\n });\n \n"
+      },
+      {
+        "id": "CWE-78:e375154798f2",
+        "ruleId": "cmd-exec",
+        "cwe": "CWE-78",
+        "title": "Command injection in POST /api/admin/ping",
+        "severity": "CRITICAL",
+        "cvssScore": 9.9,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/admin.js",
+        "startLine": 8,
+        "endLine": 8,
+        "symbolName": "anonymous@7",
+        "astHash": "7fd29e4a9fa1f4fbe9448fa61fe0622d9ea23cac2ee0c4a430bee5f783518e5d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/admin/ping",
+            "detail": "authentication guard: express.json(), adminOnly",
+            "filePath": "src/routes/admin.js",
+            "line": 7,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.body",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/admin.js",
+            "line": 7
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "exec",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/admin.js",
+            "line": 8
+          }
+        ],
+        "evidence": [
+          "route POST /api/admin/ping reaches exec with request data",
+          "shell metacharacters in the input are interpreted by the operating system",
+          "exec is called with TAINTED data from req.body"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "CMD",
+        "routeId": "src/routes/admin.js#POST:/api/admin/ping",
+        "remediation": "Use execFile/spawn with an argument array (never shell: true), and validate the input against an allow-list.",
+        "verificationStatus": "SKIPPED",
+        "patchDiff": null
+      },
+      {
+        "id": "CWE-306:d15fbaedc2fe",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/files/download",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 11,
+        "endLine": 14,
+        "symbolName": "GET /api/files/download",
+        "astHash": "223ee197ccd483d71454dcceaefc77a3c393bca20bdd195a830f82d4a3fbe862",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/download",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 11,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 11
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fs.readFileSync",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/files/download",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches fs.readFileSync",
+          "fs.readFileSync is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "FS",
+        "routeId": "src/routes/files.js#GET:/api/files/download",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-22:e7c3de9318e5",
+        "ruleId": "path-traversal",
+        "cwe": "CWE-22",
+        "title": "Path traversal in GET /api/files/download",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 13,
+        "endLine": 13,
+        "symbolName": "anonymous@11",
+        "astHash": "223ee197ccd483d71454dcceaefc77a3c393bca20bdd195a830f82d4a3fbe862",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/download",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 11,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 11
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fs.readFileSync",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "route GET /api/files/download builds a filesystem path from request data",
+          "sequences such as ../../ can escape the intended directory",
+          "fs.readFileSync is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "FS",
+        "routeId": "src/routes/files.js#GET:/api/files/download",
+        "remediation": "Use path.basename(), or resolve against a base directory and reject anything that does not start with it: `const p = path.resolve(base, x); if (!p.startsWith(path.resolve(base))) return 400`."
+      },
+      {
+        "id": "CWE-306:314b4a3b7514",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated POST /api/files/fetch",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 23,
+        "endLine": 26,
+        "symbolName": "POST /api/files/fetch",
+        "astHash": "fa22d4b8ee6fb63747de09329db1ca7f66ae7d9ed435aa17bdf3d93b3b471b6d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/files/fetch",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 23,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.body",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 23
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fetch",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 24
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to POST /api/files/fetch",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches fetch",
+          "fetch is called with TAINTED data from req.body"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "HTTP",
+        "routeId": "src/routes/files.js#POST:/api/files/fetch",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-918:d990273eb07b",
+        "ruleId": "ssrf",
+        "cwe": "CWE-918",
+        "title": "SSRF in POST /api/files/fetch",
+        "severity": "CRITICAL",
+        "cvssScore": 9.3,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:L/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 24,
+        "endLine": 24,
+        "symbolName": "anonymous@23",
+        "astHash": "fa22d4b8ee6fb63747de09329db1ca7f66ae7d9ed435aa17bdf3d93b3b471b6d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/files/fetch",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 23,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.body",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 23
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fetch",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 24
+          }
+        ],
+        "evidence": [
+          "route POST /api/files/fetch requests a URL taken from the request",
+          "internal services and cloud metadata endpoints become reachable from outside",
+          "fetch is called with TAINTED data from req.body"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "HTTP",
+        "routeId": "src/routes/files.js#POST:/api/files/fetch",
+        "remediation": "Validate the URL against an allow-list of hosts (and schemes) before fetching it, and block private address ranges."
+      },
+      {
+        "id": "CWE-306:22dc7c1c8dd7",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/files/go",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 39,
+        "endLine": 39,
+        "symbolName": "GET /api/files/go",
+        "astHash": "d65097844860ce63085b13693eca7df5341b7e924961f7b964e47bec52a340f8",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/go",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 39,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "res.redirect",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/files/go",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches res.redirect",
+          "res.redirect is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "REDIRECT",
+        "routeId": "src/routes/files.js#GET:/api/files/go",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-306:0e6ccc8a5e72",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/reports/reports",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "newly_introduced",
+        "filePath": "src/routes/reports.js",
+        "startLine": 12,
+        "endLine": 16,
+        "symbolName": "GET /api/reports/reports",
+        "astHash": "be9a37922a8bb0a73267408f4542b9d55495228d2c65384823306eaadb0b7605",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/reports/reports",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/reports.js",
+            "line": 12,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/reports.js",
+            "line": 12
+          },
+          {
+            "step": 3,
+            "kind": "call",
+            "label": "call to query",
+            "detail": "argument 0 is passed into another function",
+            "filePath": "src/routes/reports.js",
+            "line": 14,
+            "symbol": "src/routes/reports.js#anonymous@12@12"
+          },
+          {
+            "step": 4,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/db.js",
+            "line": 7
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/reports/reports",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches pool.query",
+          "pool.query is called with TAINTED data from req.query",
+          "reached through 1 function call(s): query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "src/routes/reports.js#GET:/api/reports/reports",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-306:2dd221e8379a",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/search",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/search.js",
+        "startLine": 12,
+        "endLine": 15,
+        "symbolName": "GET /api/search",
+        "astHash": "c177f74a9aa33d73ee08aaf1b223bd3d121317e5324a96ab530e04e8207debcd",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/search",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/search.js",
+            "line": 12,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/search.js",
+            "line": 12
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "User.find",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/routes/search.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/search",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches User.find",
+          "User.find is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "NOSQL",
+        "routeId": "src/routes/search.js#GET:/api/search",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-943:a69aca12c34e",
+        "ruleId": "nosqli",
+        "cwe": "CWE-943",
+        "title": "NoSQL injection in GET /api/search",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/search.js",
+        "startLine": 13,
+        "endLine": 13,
+        "symbolName": "anonymous@12",
+        "astHash": "c177f74a9aa33d73ee08aaf1b223bd3d121317e5324a96ab530e04e8207debcd",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/search",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/search.js",
+            "line": 12,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/search.js",
+            "line": 12
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "User.find",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/routes/search.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "route GET /api/search passes request data into User.find",
+          "the entire request object is used as a query filter, so $ne/$gt operators can be injected",
+          "User.find is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "NOSQL",
+        "routeId": "src/routes/search.js#GET:/api/search",
+        "remediation": "Validate the input with a schema (zod), cast scalars explicitly (new ObjectId(...)), or use express-mongo-sanitize before the query."
+      },
+      {
+        "id": "CWE-306:23364219f692",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/users/:id",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/users.js",
+        "startLine": 8,
+        "endLine": 11,
+        "symbolName": "GET /api/users/:id",
+        "astHash": "93edfc6cf42fa1ca200b8316b225f0187b14a185a8d80c3fcb89dd9bc51897a1",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/users/:id",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/users.js",
+            "line": 8,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/users.js",
+            "line": 8
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/users.js",
+            "line": 9
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/users/:id",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches pool.query",
+          "pool.query is called with TAINTED data from req.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "src/routes/users.js#GET:/api/users/:id",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-89:a9018c704453",
+        "ruleId": "sqli",
+        "cwe": "CWE-89",
+        "title": "SQL injection in GET /api/users/:id",
+        "severity": "CRITICAL",
+        "cvssScore": 9.8,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/users.js",
+        "startLine": 9,
+        "endLine": 9,
+        "symbolName": "anonymous@8",
+        "astHash": "93edfc6cf42fa1ca200b8316b225f0187b14a185a8d80c3fcb89dd9bc51897a1",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/users/:id",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/users.js",
+            "line": 8,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/users.js",
+            "line": 8
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/users.js",
+            "line": 9
+          }
+        ],
+        "evidence": [
+          "route GET /api/users/:id (src/routes/users.js:8) reaches pool.query",
+          "request data is interpolated into the statement",
+          "pool.query is called with TAINTED data from req.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "src/routes/users.js#GET:/api/users/:id",
+        "remediation": "Use a parameterised query ($1 / ? / Prisma $queryRaw tagged template) or an ORM builder instead of string interpolation."
+      },
+      {
+        "id": "CWE-639:a2d8aed3bfb1",
+        "ruleId": "idor",
+        "cwe": "CWE-639",
+        "title": "IDOR risk in GET /api/orders/mine/:id",
+        "severity": "HIGH",
+        "cvssScore": 8.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+        "status": "needs_human_review",
+        "filePath": "src/routes/orders.js",
+        "startLine": 19,
+        "endLine": 19,
+        "symbolName": "GET /api/orders/mine/:id",
+        "astHash": "87f5f3228844d29b5e43f7f6c8054034bf1481b649132a9eb486c8771b9e46eb",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/orders/mine/:id",
+            "detail": "authentication guard: authMiddleware, express.json()",
+            "filePath": "src/routes/orders.js",
+            "line": 18,
+            "symbol": "router"
+          }
+        ],
+        "evidence": [
+          "findById() is called with an identifier taken from the request",
+          "no ownership field (userId / ownerId) or authenticated user scopes the query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "routeId": "src/routes/orders.js#GET:/api/orders/mine/:id",
+        "remediation": "Scope the query to the caller, for example Model.findOne({ _id: id, userId: req.user.id }), or verify ownership after loading the record."
+      },
+      {
+        "id": "CWE-943:10a9e8e53766",
+        "ruleId": "nosqli",
+        "cwe": "CWE-943",
+        "title": "NoSQL injection in GET /api/orders/scoped/:id",
+        "severity": "HIGH",
+        "cvssScore": 8.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+        "status": "needs_human_review",
+        "filePath": "src/routes/orders.js",
+        "startLine": 25,
+        "endLine": 25,
+        "symbolName": "anonymous@24",
+        "astHash": "4df0c965de774090f2abe58ab130938c286b004133e1a574c46712f8216eff0c",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/orders/scoped/:id",
+            "detail": "authentication guard: authMiddleware, express.json()",
+            "filePath": "src/routes/orders.js",
+            "line": 24,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/orders.js",
+            "line": 24
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "Order.findOne",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/routes/orders.js",
+            "line": 25
+          }
+        ],
+        "evidence": [
+          "route GET /api/orders/scoped/:id passes request data into Order.findOne",
+          "a request value is used inside a findOne() filter and could be an operator object",
+          "Order.findOne is called with TAINTED data from req.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "sinkType": "NOSQL",
+        "routeId": "src/routes/orders.js#GET:/api/orders/scoped/:id",
+        "remediation": "Validate the input with a schema (zod), cast scalars explicitly (new ObjectId(...)), or use express-mongo-sanitize before the query."
+      },
+      {
+        "id": "CWE-306:e790e6cdf876",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated POST /api/files/fetch-safe",
+        "severity": "MEDIUM",
+        "cvssScore": 6.5,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+        "status": "needs_human_review",
+        "filePath": "src/routes/files.js",
+        "startLine": 29,
+        "endLine": 36,
+        "symbolName": "POST /api/files/fetch-safe",
+        "astHash": "999a406bf6bf9f1d1d9ce94eae9faa3902ad6bd2dce3fe3f88d9e5e4802efa0d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/files/fetch-safe",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 29,
+            "symbol": "router"
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to POST /api/files/fetch-safe",
+          "resolved guards are not authentication guards: express.json()",
+          "the route changes state but no guard protects it"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "routeId": "src/routes/files.js#POST:/api/files/fetch-safe",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-601:c619ba9f6eae",
+        "ruleId": "redirect",
+        "cwe": "CWE-601",
+        "title": "Open redirect in GET /api/files/go",
+        "severity": "MEDIUM",
+        "cvssScore": 5.4,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 39,
+        "endLine": 39,
+        "symbolName": "anonymous@39",
+        "astHash": "d65097844860ce63085b13693eca7df5341b7e924961f7b964e47bec52a340f8",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/go",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 39,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "res.redirect",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          }
+        ],
+        "evidence": [
+          "route GET /api/files/go redirects to a target taken from the request",
+          "the trusted domain can be used to make phishing links look legitimate",
+          "res.redirect is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "sinkType": "REDIRECT",
+        "routeId": "src/routes/files.js#GET:/api/files/go",
+        "remediation": "Redirect only to a relative path, or validate the target against an allow-list of hosts before redirecting."
+      },
+      {
+        "id": "CWE-942:0df91474a7f5",
+        "ruleId": "config",
+        "cwe": "CWE-942",
+        "title": "Permissive CORS with credentials (src/security-config.js:6)",
+        "severity": "MEDIUM",
+        "cvssScore": 6.5,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/security-config.js",
+        "startLine": 6,
+        "endLine": 6,
+        "symbolName": "cors-wildcard-with-credentials",
+        "astHash": "518c87a249064f0284a5a4d583e32fac8c6fdd6196c2611282ca3eb3920bc041",
+        "attackPath": [],
+        "evidence": [
+          "CORS allows any origin together with credentials, so any site can read authenticated responses"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "remediation": "Set an explicit allow-list of origins; never combine `origin: \"*\"` with `credentials: true`."
+      },
+      {
+        "id": "CWE-614:a3fa375ba1ef",
+        "ruleId": "config",
+        "cwe": "CWE-614",
+        "title": "Session cookie without secure flags (src/security-config.js:10)",
+        "severity": "MEDIUM",
+        "cvssScore": 6.5,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/security-config.js",
+        "startLine": 10,
+        "endLine": 10,
+        "symbolName": "insecure-cookie",
+        "astHash": "b4f7ef7f4f48fd9ddbcd10a6722b328f6cdd77baf1e78cb0dcce99a07638b1b1",
+        "attackPath": [],
+        "evidence": [
+          "session cookie is not protected (secure: false, httpOnly: false)"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "remediation": "Set `cookie: { secure: true, httpOnly: true, sameSite: \"lax\" }` for session cookies."
+      }
+    ],
+    "warnings": []
+  },
+  "scan-demo-2": {
+    "findings": [
+      {
+        "id": "CWE-78:e375154798f2",
+        "ruleId": "cmd-exec",
+        "cwe": "CWE-78",
+        "title": "Command injection in POST /api/admin/ping",
+        "severity": "CRITICAL",
+        "cvssScore": 9.9,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/admin.js",
+        "startLine": 8,
+        "endLine": 8,
+        "symbolName": "anonymous@7",
+        "astHash": "7fd29e4a9fa1f4fbe9448fa61fe0622d9ea23cac2ee0c4a430bee5f783518e5d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/admin/ping",
+            "detail": "authentication guard: express.json(), adminOnly",
+            "filePath": "src/routes/admin.js",
+            "line": 7,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.body",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/admin.js",
+            "line": 7
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "exec",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/admin.js",
+            "line": 8
+          }
+        ],
+        "evidence": [
+          "route POST /api/admin/ping reaches exec with request data",
+          "shell metacharacters in the input are interpreted by the operating system",
+          "exec is called with TAINTED data from req.body"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "CMD",
+        "routeId": "src/routes/admin.js#POST:/api/admin/ping",
+        "remediation": "Use execFile/spawn with an argument array (never shell: true), and validate the input against an allow-list."
+      },
+      {
+        "id": "CWE-306:d15fbaedc2fe",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/files/download",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 11,
+        "endLine": 14,
+        "symbolName": "GET /api/files/download",
+        "astHash": "223ee197ccd483d71454dcceaefc77a3c393bca20bdd195a830f82d4a3fbe862",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/download",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 11,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 11
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fs.readFileSync",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/files/download",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches fs.readFileSync",
+          "fs.readFileSync is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "FS",
+        "routeId": "src/routes/files.js#GET:/api/files/download",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-22:e7c3de9318e5",
+        "ruleId": "path-traversal",
+        "cwe": "CWE-22",
+        "title": "Path traversal in GET /api/files/download",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 13,
+        "endLine": 13,
+        "symbolName": "anonymous@11",
+        "astHash": "223ee197ccd483d71454dcceaefc77a3c393bca20bdd195a830f82d4a3fbe862",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/download",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 11,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 11
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fs.readFileSync",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "route GET /api/files/download builds a filesystem path from request data",
+          "sequences such as ../../ can escape the intended directory",
+          "fs.readFileSync is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "FS",
+        "routeId": "src/routes/files.js#GET:/api/files/download",
+        "remediation": "Use path.basename(), or resolve against a base directory and reject anything that does not start with it: `const p = path.resolve(base, x); if (!p.startsWith(path.resolve(base))) return 400`."
+      },
+      {
+        "id": "CWE-306:314b4a3b7514",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated POST /api/files/fetch",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 23,
+        "endLine": 26,
+        "symbolName": "POST /api/files/fetch",
+        "astHash": "fa22d4b8ee6fb63747de09329db1ca7f66ae7d9ed435aa17bdf3d93b3b471b6d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/files/fetch",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 23,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.body",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 23
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fetch",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 24
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to POST /api/files/fetch",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches fetch",
+          "fetch is called with TAINTED data from req.body"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "HTTP",
+        "routeId": "src/routes/files.js#POST:/api/files/fetch",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-918:d990273eb07b",
+        "ruleId": "ssrf",
+        "cwe": "CWE-918",
+        "title": "SSRF in POST /api/files/fetch",
+        "severity": "CRITICAL",
+        "cvssScore": 9.3,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:L/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 24,
+        "endLine": 24,
+        "symbolName": "anonymous@23",
+        "astHash": "fa22d4b8ee6fb63747de09329db1ca7f66ae7d9ed435aa17bdf3d93b3b471b6d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/files/fetch",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 23,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.body",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 23
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "fetch",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 24
+          }
+        ],
+        "evidence": [
+          "route POST /api/files/fetch requests a URL taken from the request",
+          "internal services and cloud metadata endpoints become reachable from outside",
+          "fetch is called with TAINTED data from req.body"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "HTTP",
+        "routeId": "src/routes/files.js#POST:/api/files/fetch",
+        "remediation": "Validate the URL against an allow-list of hosts (and schemes) before fetching it, and block private address ranges."
+      },
+      {
+        "id": "CWE-306:22dc7c1c8dd7",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/files/go",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 39,
+        "endLine": 39,
+        "symbolName": "GET /api/files/go",
+        "astHash": "d65097844860ce63085b13693eca7df5341b7e924961f7b964e47bec52a340f8",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/go",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 39,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "res.redirect",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/files/go",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches res.redirect",
+          "res.redirect is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "REDIRECT",
+        "routeId": "src/routes/files.js#GET:/api/files/go",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-306:2dd221e8379a",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/search",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/search.js",
+        "startLine": 12,
+        "endLine": 15,
+        "symbolName": "GET /api/search",
+        "astHash": "c177f74a9aa33d73ee08aaf1b223bd3d121317e5324a96ab530e04e8207debcd",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/search",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/search.js",
+            "line": 12,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/search.js",
+            "line": 12
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "User.find",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/routes/search.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/search",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches User.find",
+          "User.find is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "NOSQL",
+        "routeId": "src/routes/search.js#GET:/api/search",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-943:a69aca12c34e",
+        "ruleId": "nosqli",
+        "cwe": "CWE-943",
+        "title": "NoSQL injection in GET /api/search",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/search.js",
+        "startLine": 13,
+        "endLine": 13,
+        "symbolName": "anonymous@12",
+        "astHash": "c177f74a9aa33d73ee08aaf1b223bd3d121317e5324a96ab530e04e8207debcd",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/search",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/search.js",
+            "line": 12,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/search.js",
+            "line": 12
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "User.find",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/routes/search.js",
+            "line": 13
+          }
+        ],
+        "evidence": [
+          "route GET /api/search passes request data into User.find",
+          "the entire request object is used as a query filter, so $ne/$gt operators can be injected",
+          "User.find is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "NOSQL",
+        "routeId": "src/routes/search.js#GET:/api/search",
+        "remediation": "Validate the input with a schema (zod), cast scalars explicitly (new ObjectId(...)), or use express-mongo-sanitize before the query."
+      },
+      {
+        "id": "CWE-306:23364219f692",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/users/:id",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/users.js",
+        "startLine": 8,
+        "endLine": 11,
+        "symbolName": "GET /api/users/:id",
+        "astHash": "93edfc6cf42fa1ca200b8316b225f0187b14a185a8d80c3fcb89dd9bc51897a1",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/users/:id",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/users.js",
+            "line": 8,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/users.js",
+            "line": 8
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/users.js",
+            "line": 9
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/users/:id",
+          "resolved guards are not authentication guards: express.json()",
+          "unauthenticated request data reaches pool.query",
+          "pool.query is called with TAINTED data from req.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "src/routes/users.js#GET:/api/users/:id",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-89:a9018c704453",
+        "ruleId": "sqli",
+        "cwe": "CWE-89",
+        "title": "SQL injection in GET /api/users/:id",
+        "severity": "CRITICAL",
+        "cvssScore": 9.8,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/users.js",
+        "startLine": 9,
+        "endLine": 9,
+        "symbolName": "anonymous@8",
+        "astHash": "93edfc6cf42fa1ca200b8316b225f0187b14a185a8d80c3fcb89dd9bc51897a1",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/users/:id",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/users.js",
+            "line": 8,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/users.js",
+            "line": 8
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/users.js",
+            "line": 9
+          }
+        ],
+        "evidence": [
+          "route GET /api/users/:id (src/routes/users.js:8) reaches pool.query",
+          "request data is interpolated into the statement",
+          "pool.query is called with TAINTED data from req.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "src/routes/users.js#GET:/api/users/:id",
+        "remediation": "Use a parameterised query ($1 / ? / Prisma $queryRaw tagged template) or an ORM builder instead of string interpolation."
+      },
+      {
+        "id": "CWE-89:b49553ddf918",
+        "ruleId": "sqli",
+        "cwe": "CWE-89",
+        "title": "SQL injection in GET /api/reports/reports",
+        "severity": "HIGH",
+        "cvssScore": 8.8,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "src/db.js",
+        "startLine": 7,
+        "endLine": 7,
+        "symbolName": "query",
+        "astHash": "be9a37922a8bb0a73267408f4542b9d55495228d2c65384823306eaadb0b7605",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/reports/reports",
+            "detail": "authentication guard: express.json(), !req.headers.authorization",
+            "filePath": "src/routes/reports.js",
+            "line": 10,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/reports.js",
+            "line": 10
+          },
+          {
+            "step": 3,
+            "kind": "call",
+            "label": "call to query",
+            "detail": "argument 0 is passed into another function",
+            "filePath": "src/routes/reports.js",
+            "line": 12,
+            "symbol": "src/routes/reports.js#anonymous@10@10"
+          },
+          {
+            "step": 4,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/db.js",
+            "line": 7
+          }
+        ],
+        "evidence": [
+          "route GET /api/reports/reports (src/routes/reports.js:10) reaches pool.query",
+          "the whole request object is interpolated into the statement",
+          "pool.query is called with TAINTED data from req.query",
+          "reached through 1 function call(s): query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "src/routes/reports.js#GET:/api/reports/reports",
+        "remediation": "Use a parameterised query ($1 / ? / Prisma $queryRaw tagged template) or an ORM builder instead of string interpolation."
+      },
+      {
+        "id": "CWE-639:a2d8aed3bfb1",
+        "ruleId": "idor",
+        "cwe": "CWE-639",
+        "title": "IDOR risk in GET /api/orders/mine/:id",
+        "severity": "HIGH",
+        "cvssScore": 8.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+        "status": "needs_human_review",
+        "filePath": "src/routes/orders.js",
+        "startLine": 19,
+        "endLine": 19,
+        "symbolName": "GET /api/orders/mine/:id",
+        "astHash": "87f5f3228844d29b5e43f7f6c8054034bf1481b649132a9eb486c8771b9e46eb",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/orders/mine/:id",
+            "detail": "authentication guard: authMiddleware, express.json()",
+            "filePath": "src/routes/orders.js",
+            "line": 18,
+            "symbol": "router"
+          }
+        ],
+        "evidence": [
+          "findById() is called with an identifier taken from the request",
+          "no ownership field (userId / ownerId) or authenticated user scopes the query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "routeId": "src/routes/orders.js#GET:/api/orders/mine/:id",
+        "remediation": "Scope the query to the caller, for example Model.findOne({ _id: id, userId: req.user.id }), or verify ownership after loading the record."
+      },
+      {
+        "id": "CWE-943:10a9e8e53766",
+        "ruleId": "nosqli",
+        "cwe": "CWE-943",
+        "title": "NoSQL injection in GET /api/orders/scoped/:id",
+        "severity": "HIGH",
+        "cvssScore": 8.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+        "status": "needs_human_review",
+        "filePath": "src/routes/orders.js",
+        "startLine": 25,
+        "endLine": 25,
+        "symbolName": "anonymous@24",
+        "astHash": "4df0c965de774090f2abe58ab130938c286b004133e1a574c46712f8216eff0c",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/orders/scoped/:id",
+            "detail": "authentication guard: authMiddleware, express.json()",
+            "filePath": "src/routes/orders.js",
+            "line": 24,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/orders.js",
+            "line": 24
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "Order.findOne",
+            "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+            "filePath": "src/routes/orders.js",
+            "line": 25
+          }
+        ],
+        "evidence": [
+          "route GET /api/orders/scoped/:id passes request data into Order.findOne",
+          "a request value is used inside a findOne() filter and could be an operator object",
+          "Order.findOne is called with TAINTED data from req.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "sinkType": "NOSQL",
+        "routeId": "src/routes/orders.js#GET:/api/orders/scoped/:id",
+        "remediation": "Validate the input with a schema (zod), cast scalars explicitly (new ObjectId(...)), or use express-mongo-sanitize before the query."
+      },
+      {
+        "id": "CWE-306:e790e6cdf876",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated POST /api/files/fetch-safe",
+        "severity": "MEDIUM",
+        "cvssScore": 6.5,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+        "status": "needs_human_review",
+        "filePath": "src/routes/files.js",
+        "startLine": 29,
+        "endLine": 36,
+        "symbolName": "POST /api/files/fetch-safe",
+        "astHash": "999a406bf6bf9f1d1d9ce94eae9faa3902ad6bd2dce3fe3f88d9e5e4802efa0d",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "POST /api/files/fetch-safe",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 29,
+            "symbol": "router"
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to POST /api/files/fetch-safe",
+          "resolved guards are not authentication guards: express.json()",
+          "the route changes state but no guard protects it"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "routeId": "src/routes/files.js#POST:/api/files/fetch-safe",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-601:c619ba9f6eae",
+        "ruleId": "redirect",
+        "cwe": "CWE-601",
+        "title": "Open redirect in GET /api/files/go",
+        "severity": "MEDIUM",
+        "cvssScore": 5.4,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/routes/files.js",
+        "startLine": 39,
+        "endLine": 39,
+        "symbolName": "anonymous@39",
+        "astHash": "d65097844860ce63085b13693eca7df5341b7e924961f7b964e47bec52a340f8",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/files/go",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "src/routes/files.js",
+            "line": 39,
+            "symbol": "router"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "req.query",
+            "detail": "attacker-controlled request data",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "res.redirect",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "src/routes/files.js",
+            "line": 39
+          }
+        ],
+        "evidence": [
+          "route GET /api/files/go redirects to a target taken from the request",
+          "the trusted domain can be used to make phishing links look legitimate",
+          "res.redirect is called with TAINTED data from req.query"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "sinkType": "REDIRECT",
+        "routeId": "src/routes/files.js#GET:/api/files/go",
+        "remediation": "Redirect only to a relative path, or validate the target against an allow-list of hosts before redirecting."
+      },
+      {
+        "id": "CWE-942:0df91474a7f5",
+        "ruleId": "config",
+        "cwe": "CWE-942",
+        "title": "Permissive CORS with credentials (src/security-config.js:6)",
+        "severity": "MEDIUM",
+        "cvssScore": 6.5,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/security-config.js",
+        "startLine": 6,
+        "endLine": 6,
+        "symbolName": "cors-wildcard-with-credentials",
+        "astHash": "518c87a249064f0284a5a4d583e32fac8c6fdd6196c2611282ca3eb3920bc041",
+        "attackPath": [],
+        "evidence": [
+          "CORS allows any origin together with credentials, so any site can read authenticated responses"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "remediation": "Set an explicit allow-list of origins; never combine `origin: \"*\"` with `credentials: true`."
+      },
+      {
+        "id": "CWE-614:a3fa375ba1ef",
+        "ruleId": "config",
+        "cwe": "CWE-614",
+        "title": "Session cookie without secure flags (src/security-config.js:10)",
+        "severity": "MEDIUM",
+        "cvssScore": 6.5,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "src/security-config.js",
+        "startLine": 10,
+        "endLine": 10,
+        "symbolName": "insecure-cookie",
+        "astHash": "b4f7ef7f4f48fd9ddbcd10a6722b328f6cdd77baf1e78cb0dcce99a07638b1b1",
+        "attackPath": [],
+        "evidence": [
+          "session cookie is not protected (secure: false, httpOnly: false)"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "src/app.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/routes/reports.js",
+            "reason": "changed file",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "src/middleware/auth.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/security-config.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/users.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/orders.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/admin.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/search.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/routes/files.js",
+            "reason": "imported by src/app.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/db.js",
+            "reason": "imported by src/routes/reports.js",
+            "distance": 1,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/utils/validate.js",
+            "reason": "imported by src/routes/users.js",
+            "distance": 2,
+            "direction": "down"
+          },
+          {
+            "filePath": "src/models.js",
+            "reason": "imported by src/routes/orders.js",
+            "distance": 2,
+            "direction": "down"
+          }
+        ],
+        "gateAction": "WARN",
+        "remediation": "Set `cookie: { secure: true, httpOnly: true, sameSite: \"lax\" }` for session cookies."
+      }
+    ],
+    "warnings": []
+  },
+  "scan-demo-3": {
+    "findings": [
+      {
+        "id": "CWE-306:236eb8ed9497",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated ACTION action:updateProfile",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "app/actions.js",
+        "startLine": 6,
+        "endLine": 10,
+        "symbolName": "ACTION action:updateProfile",
+        "astHash": "a29c8c672cd84be5285e27f7b0ae82a203cd43e39b5c1b67dc52c5c1ba085751",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "ACTION action:updateProfile",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "app/actions.js",
+            "line": 6,
+            "symbol": "server-action"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "formData.get",
+            "detail": "attacker-controlled request data",
+            "filePath": "app/actions.js",
+            "line": 7
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "app/actions.js",
+            "line": 8
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to ACTION action:updateProfile",
+          "no middleware guards were resolved for this route",
+          "unauthenticated request data reaches pool.query",
+          "pool.query is called with TAINTED data from formData.get"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "app/actions.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/orders/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/users/[id]/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "db.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "lib/auth.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "app/actions.js#ACTION:updateProfile",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-89:183a2e7f8bcc",
+        "ruleId": "sqli",
+        "cwe": "CWE-89",
+        "title": "SQL injection in ACTION action:updateProfile",
+        "severity": "CRITICAL",
+        "cvssScore": 9.8,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "app/actions.js",
+        "startLine": 8,
+        "endLine": 8,
+        "symbolName": "updateProfile",
+        "astHash": "a29c8c672cd84be5285e27f7b0ae82a203cd43e39b5c1b67dc52c5c1ba085751",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "ACTION action:updateProfile",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "app/actions.js",
+            "line": 6,
+            "symbol": "server-action"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "formData.get",
+            "detail": "attacker-controlled request data",
+            "filePath": "app/actions.js",
+            "line": 7
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "app/actions.js",
+            "line": 8
+          }
+        ],
+        "evidence": [
+          "route ACTION action:updateProfile (app/actions.js:6) reaches pool.query",
+          "request data is interpolated into the statement",
+          "pool.query is called with TAINTED data from formData.get"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "app/actions.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/orders/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/users/[id]/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "db.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "lib/auth.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "app/actions.js#ACTION:updateProfile",
+        "remediation": "Use a parameterised query ($1 / ? / Prisma $queryRaw tagged template) or an ORM builder instead of string interpolation."
+      },
+      {
+        "id": "CWE-306:c85c3302b904",
+        "ruleId": "auth",
+        "cwe": "CWE-306",
+        "title": "Unauthenticated GET /api/users/:id",
+        "severity": "CRITICAL",
+        "cvssScore": 9.1,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "status": "pre_existing_relevant",
+        "filePath": "app/api/users/[id]/route.js",
+        "startLine": 4,
+        "endLine": 8,
+        "symbolName": "GET /api/users/:id",
+        "astHash": "66a2ca6ab91a52212ae1d45a37886941edcb3b7aec9f64bda931b0cc96a7e08b",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/users/:id",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "app/api/users/[id]/route.js",
+            "line": 4,
+            "symbol": "route.ts"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "context.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "app/api/users/[id]/route.js",
+            "line": 4
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "app/api/users/[id]/route.js",
+            "line": 6
+          }
+        ],
+        "evidence": [
+          "no authentication middleware applies to GET /api/users/:id",
+          "no middleware guards were resolved for this route",
+          "unauthenticated request data reaches pool.query",
+          "pool.query is called with TAINTED data from context.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "app/actions.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/orders/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/users/[id]/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "db.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "lib/auth.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "app/api/users/[id]/route.js#GET:/api/users/:id",
+        "remediation": "Register an authentication middleware before the route (app.use(auth) above the mount) or add an early-return check such as `if (!req.user) return res.status(401)`."
+      },
+      {
+        "id": "CWE-89:036335dace4c",
+        "ruleId": "sqli",
+        "cwe": "CWE-89",
+        "title": "SQL injection in GET /api/users/:id",
+        "severity": "CRITICAL",
+        "cvssScore": 9.8,
+        "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "status": "pre_existing_relevant",
+        "filePath": "app/api/users/[id]/route.js",
+        "startLine": 6,
+        "endLine": 6,
+        "symbolName": "GET",
+        "astHash": "66a2ca6ab91a52212ae1d45a37886941edcb3b7aec9f64bda931b0cc96a7e08b",
+        "attackPath": [
+          {
+            "step": 1,
+            "kind": "route",
+            "label": "GET /api/users/:id",
+            "detail": "no authentication guard applies to this route",
+            "filePath": "app/api/users/[id]/route.js",
+            "line": 4,
+            "symbol": "route.ts"
+          },
+          {
+            "step": 2,
+            "kind": "source",
+            "label": "context.params",
+            "detail": "attacker-controlled request data",
+            "filePath": "app/api/users/[id]/route.js",
+            "line": 4
+          },
+          {
+            "step": 3,
+            "kind": "sink",
+            "label": "pool.query",
+            "detail": "argument 0 reaches the sink as TAINTED",
+            "filePath": "app/api/users/[id]/route.js",
+            "line": 6
+          }
+        ],
+        "evidence": [
+          "route GET /api/users/:id (app/api/users/[id]/route.js:4) reaches pool.query",
+          "request data is interpolated into the statement",
+          "pool.query is called with TAINTED data from context.params"
+        ],
+        "contextTrace": [
+          {
+            "filePath": "app/actions.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/orders/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "app/api/users/[id]/route.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "db.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          },
+          {
+            "filePath": "lib/auth.js",
+            "reason": "full scan",
+            "distance": 0,
+            "direction": "seed"
+          }
+        ],
+        "gateAction": "BLOCK",
+        "sinkType": "SQL",
+        "routeId": "app/api/users/[id]/route.js#GET:/api/users/:id",
+        "remediation": "Use a parameterised query ($1 / ? / Prisma $queryRaw tagged template) or an ORM builder instead of string interpolation."
+      }
+    ],
+    "warnings": []
+  }
+}

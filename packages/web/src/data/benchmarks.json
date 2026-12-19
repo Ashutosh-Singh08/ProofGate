@@ -1,0 +1,78 @@
+{
+  "source": "docs/STATUS.md",
+  "note": "Every measured number below is copied verbatim from docs/STATUS.md. Cards marked measured:false are deliberately shown as \"not measured\" because no such number exists in the repository.",
+  "cards": [
+    {
+      "id": "express-fixture",
+      "title": "Express fixture",
+      "value": "21 findings",
+      "detail": "14 files, 27 functions, 17 routes → 13 BLOCK / 8 WARN, none on the deliberately safe variants.",
+      "source": "docs/STATUS.md — “Measured on the fixtures (current code)”",
+      "measured": true
+    },
+    {
+      "id": "express-scan-time",
+      "title": "Full scan, cold process",
+      "value": "260 ms",
+      "detail": "Express fixture, full scan in a fresh process.",
+      "source": "docs/STATUS.md — “Measured on the fixtures (current code)”",
+      "measured": true
+    },
+    {
+      "id": "nextjs-fixture",
+      "title": "Next.js fixture",
+      "value": "4 findings",
+      "detail": "5 files, 3 routes; 113 ms full scan. Guarded and parameterised routes produce none.",
+      "source": "docs/STATUS.md — “Measured on the fixtures (current code)”",
+      "measured": true
+    },
+    {
+      "id": "summary-cache",
+      "title": "Summary cache (AST cache)",
+      "value": "23 ms → 2 ms",
+      "detail": "Function-summary phase; whole scan 86 ms → 69 ms. Medians of 8 interleaved runs on the 14-file Express fixture.",
+      "source": "docs/STATUS.md — “AST cache (src/cache/ast-cache.ts)”",
+      "measured": true
+    },
+    {
+      "id": "exploit-verified-fix",
+      "title": "FAIL → PATCH → PASS run",
+      "value": "≈1.3–2.0 s",
+      "detail": "Prepare, baseline rescan, exploit before, patch, rescan, exploit after and tests on the Express fixture; an ineffective patch is rejected after the full retry budget in ≈1.2 s.",
+      "source": "docs/STATUS.md — “Measured” (milestone 5)",
+      "measured": true
+    },
+    {
+      "id": "resilience-suite",
+      "title": "Chaos suite",
+      "value": "38 tests",
+      "detail": "Broken syntax, non-JS files, recursion, corrupt caches, corrupt decision stores, pathological input.",
+      "source": "docs/STATUS.md — “Resilience suite (packages/core/test/resilience)”",
+      "measured": true
+    },
+    {
+      "id": "repo-scale",
+      "title": "Repository-scale benchmark",
+      "value": "not measured",
+      "detail": "Benchmarks at scale (k6) are milestone 10 and do not exist in this repository.",
+      "source": "docs/STATUS.md — “Not built yet”",
+      "measured": false
+    },
+    {
+      "id": "false-positive-rate",
+      "title": "False-positive rate on real repositories",
+      "value": "not measured",
+      "detail": "Only the two deliberately vulnerable fixtures are measured; no real-repository corpus is committed.",
+      "source": "docs/STATUS.md — “Benchmarks fixtures”",
+      "measured": false
+    },
+    {
+      "id": "docker-sandbox",
+      "title": "Docker-isolated verification",
+      "value": "not measured",
+      "detail": "The worktree sandbox has no network isolation yet; the Docker sandbox is milestone 9.",
+      "source": "docs/STATUS.md — “Known gaps in milestone 5”",
+      "measured": false
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@proofgate/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProofGate Next.js dashboard: attack-path explorer, decision memory and trends (milestone 8).",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@proofgate/types": "workspace:*",
+    "@xyflow/react": "^12.3.5",
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  }
+}

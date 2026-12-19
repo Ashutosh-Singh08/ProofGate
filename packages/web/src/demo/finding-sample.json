@@ -1,0 +1,135 @@
+{
+  "id": "CWE-89:b49553ddf918",
+  "ruleId": "sqli",
+  "cwe": "CWE-89",
+  "title": "SQL injection in GET /api/reports/reports",
+  "severity": "CRITICAL",
+  "cvssScore": 9.8,
+  "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+  "status": "pre_existing_relevant",
+  "filePath": "src/db.js",
+  "startLine": 7,
+  "endLine": 7,
+  "symbolName": "query",
+  "astHash": "be9a37922a8bb0a73267408f4542b9d55495228d2c65384823306eaadb0b7605",
+  "attackPath": [
+    {
+      "step": 1,
+      "kind": "route",
+      "label": "GET /api/reports/reports",
+      "detail": "no authentication guard applies to this route",
+      "filePath": "src/routes/reports.js",
+      "line": 12,
+      "symbol": "router"
+    },
+    {
+      "step": 2,
+      "kind": "source",
+      "label": "req.query",
+      "detail": "attacker-controlled request data",
+      "filePath": "src/routes/reports.js",
+      "line": 12
+    },
+    {
+      "step": 3,
+      "kind": "call",
+      "label": "call to query",
+      "detail": "argument 0 is passed into another function",
+      "filePath": "src/routes/reports.js",
+      "line": 14,
+      "symbol": "src/routes/reports.js#anonymous@12@12"
+    },
+    {
+      "step": 4,
+      "kind": "sink",
+      "label": "pool.query",
+      "detail": "argument 0 reaches the sink as TAINTED (whole request object)",
+      "filePath": "src/db.js",
+      "line": 7
+    }
+  ],
+  "evidence": [
+    "route GET /api/reports/reports (src/routes/reports.js:12) reaches pool.query",
+    "the whole request object is interpolated into the statement",
+    "pool.query is called with TAINTED data from req.query",
+    "reached through 1 function call(s): query"
+  ],
+  "contextTrace": [
+    {
+      "filePath": "src/app.js",
+      "reason": "changed file",
+      "distance": 0,
+      "direction": "seed"
+    },
+    {
+      "filePath": "src/routes/reports.js",
+      "reason": "changed file",
+      "distance": 0,
+      "direction": "seed"
+    },
+    {
+      "filePath": "src/middleware/auth.js",
+      "reason": "imported by src/app.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/security-config.js",
+      "reason": "imported by src/app.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/routes/users.js",
+      "reason": "imported by src/app.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/routes/orders.js",
+      "reason": "imported by src/app.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/routes/admin.js",
+      "reason": "imported by src/app.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/routes/search.js",
+      "reason": "imported by src/app.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/routes/files.js",
+      "reason": "imported by src/app.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/db.js",
+      "reason": "imported by src/routes/reports.js",
+      "distance": 1,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/utils/validate.js",
+      "reason": "imported by src/routes/users.js",
+      "distance": 2,
+      "direction": "down"
+    },
+    {
+      "filePath": "src/models.js",
+      "reason": "imported by src/routes/orders.js",
+      "distance": 2,
+      "direction": "down"
+    }
+  ],
+  "gateAction": "BLOCK",
+  "sinkType": "SQL",
+  "routeId": "src/routes/reports.js#GET:/api/reports/reports",
+  "remediation": "Use a parameterised query ($1 / ? / Prisma $queryRaw tagged template) or an ORM builder instead of string interpolation."
+}
