@@ -445,14 +445,20 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   fixtures/schema).
 - `next build` succeeds; `next start` returns **200** for `/`, `/login`, `/dashboard`,
   `/dashboard/memory`, `/dashboard/trends` with and without demo mode.
+- **Live read path against the real server:** with `packages/server` running on the Docker Postgres
+  and Redis and a seeded scan, the dashboard rendered the finding server-side (the finding title is
+  in the 18 kB response, no "API unreachable"), which exercises the SSR fetch, the session cookie
+  and the API contract together.
 - Accessibility basics are in the markup (tablist/tabpanel with arrow keys, focusable attack-path
   steps, detail panel).
 
 ### Not verified
 
-- Nothing listened on `127.0.0.1:8080` during this work, so 401 handling, server-side keyset
-  pagination and real SSE verification streaming are covered by unit tests only.
-- GitHub OAuth was not exercised (only the rendered login URL was checked).
+- GitHub OAuth was not exercised: the session used for the live read path was a JWT signed with the
+  development secret, not a real GitHub login.
+- The verification SSE stream has never been driven by a real job in this environment, and no
+  mutation (decision revoke, "Propose & Verify Fix") was performed from the browser.
+- Server-side keyset pagination was only unit-tested (the live database had a single scan).
 - No headless browser: React Flow hydration and node-click interaction were not visually verified;
   the server-rendered markup was.
 - The engine's attack paths in the fixtures contain no `guard`/`sanitizer` step, so those renderer
@@ -489,6 +495,11 @@ milestone 8 consumes it).
 - One intermittent failure (Pub/Sub fan-out: a second subscriber not yet attached when an earlier
   suite made the channel's subscriber count look complete) was fixed by making the channel unique
   per test, asserting an exact subscriber count, and making the polling helper throw on timeout.
+- **Live boot against the real services:** with a row seeded directly into Postgres and a session
+  JWT signed with the development secret, a running server answered `/api/health`
+  (`db: up`, `redis: up`), `/api/repos`, `/api/scans?repoId=…`, `/api/scans/:id` and
+  `/api/scans/:id/sarif` with `200`, and `/api/repos` without a token with `401`. The seeded rows
+  were deleted afterwards.
 
 ### Known gaps in milestone 7
 

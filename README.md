@@ -2,7 +2,7 @@
 
 Deterministic, context-aware security gate for JavaScript/TypeScript backends — it **proves** a vulnerability with a failing exploit test and **proves** the fix with a passing one.
 
-> Status: milestones 1–5 of the PRD are implemented (monorepo + frozen contracts, offline analysis engine, all ten rules, SARIF/Markdown reporters, AST cache, decision memory, resilience suite, CLI + pre-commit hook, sandbox verifier and bounded advisory AI). See `docs/STATUS.md` for what is real today versus planned.
+> Status: all ten PRD milestones exist in this repository — monorepo + frozen contracts, offline analysis engine, ten rules with SARIF/Markdown reporters, AST cache + decision memory + resilience suite, CLI with the pre-commit hook, sandbox verifier and bounded advisory AI, language server + VS Code extension, the Fastify/Postgres/BullMQ PR plane, the Next.js dashboard, the Docker sandbox with deployment artefacts, and the benchmark runner. `docs/STATUS.md` is the honest ledger: what was measured, what is **not** verified (no live GitHub App, no cloud deployment, no editor session, no k6 run) and the known recall gap on real repositories.
 
 ## Quick start
 
@@ -71,7 +71,26 @@ node packages/cli/dist/bin.js fix <finding-id> --apply                       # o
 
 With no provider configured (`PROOFGATE_LLM` unset) `fix` reports `SKIPPED`
 instead of inventing a patch; set `PROOFGATE_LLM=ollama` for a local model or
-`PROOFGATE_LLM=gemini` with `GEMINI_API_KEY`.
+`PROOFGATE_LLM=gemini` with `GEMINI_API_KEY`. Add `--sandbox docker` to verify in
+a hardened container (`--network=none`, read-only root) instead of a git worktree.
+
+Run the PR plane and the dashboard (the HTTP contract is `docs/API.md`):
+
+```bash
+docker compose up -d                     # Postgres 16 + Redis 7
+pnpm build
+node packages/server/dist/bin.js         # http://127.0.0.1:8080  (webhooks, workers, /metrics)
+pnpm --filter @proofgate/web run build && pnpm --filter @proofgate/web run start   # http://127.0.0.1:3000
+PROOFGATE_DEMO=1 pnpm --filter @proofgate/web run start                           # labelled sample data
+```
+
+Measure it (clones a pinned corpus on first run and writes `benchmarks/out/report.md`):
+
+```bash
+node benchmarks/run-benchmarks.cjs
+node benchmarks/adversarial-llm-eval.cjs
+node scripts/load-webhooks.cjs --server-bin packages/server/dist/bin.js --concurrency 500 --duration 30
+```
 
 ## Packages
 
@@ -80,10 +99,14 @@ instead of inventing a patch; set `PROOFGATE_LLM=ollama` for a local model or
 | `@proofgate/types` | Frozen shared contracts (IR, findings, decisions, verification, events) + zod schemas |
 | `@proofgate/core` | Offline analysis engine: TypeScript Compiler API, CFG, taint, summaries, ten rules, reporters, AST cache, decision memory |
 | `@proofgate/console` | Dependency-free local web UI over the engine |
-| `@proofgate/verifier` | Sandbox `FAIL -> PATCH -> PASS` verification + bounded advisory AI |
+| `@proofgate/verifier` | Sandbox `FAIL -> PATCH -> PASS` verification (git worktree or Docker) + bounded advisory AI |
 | `@proofgate/lsp` | Language server: debounced single-flight scans on save, diagnostics, verified-fix CodeAction |
 | `proofgate-vscode` | VS Code / Cursor extension: status bar, attack-path tree, crash watchdog |
+| `@proofgate/server` | PR plane: Fastify webhooks + OAuth, Postgres, Redis/BullMQ workers, outbox relay, SSE, metrics |
+| `@proofgate/web` | Next.js dashboard: attack-path graph, context budget, live verification, decision memory, trends |
 | `proofgate` (CLI) | `npx proofgate` commands, the pre-commit hook and `fix` |
+
+Deployment artefacts live in `deploy/` (`Dockerfile.server`, `Dockerfile.web`, `compose.prod.yml`); nothing is deployed to a cloud host from this repository.
 
 ## How the engine works
 

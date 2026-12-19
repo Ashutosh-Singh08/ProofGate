@@ -12,7 +12,37 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    # The milestone-7 server suites talk to real Postgres and Redis; without
+    # these they would skip themselves and report nothing about the schema.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: proofgate
+          POSTGRES_PASSWORD: proofgate
+          POSTGRES_DB: proofgate
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      # The suites create and drop a dedicated test database through the admin
+      # connection; the defaults already point at these values on localhost.
+      PROOFGATE_TEST_ADMIN_URL: postgres://proofgate:proofgate@127.0.0.1:5432/postgres
+      PROOFGATE_TEST_REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v4
 
@@ -36,3 +66,6 @@ jobs:
 
       - name: Resilience tests
         run: pnpm test:resilience
+
+      - name: Web build
+        run: pnpm --filter @proofgate/web run build
