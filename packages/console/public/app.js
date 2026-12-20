@@ -629,6 +629,126 @@
     }
   }
 
+  /* -------------------------------------------------------------- upload */
+
+  /** Directories that never belong in an upload: VCS data, dependencies, build output. */
+  const UPLOAD_IGNORED_DIRS = new Set([
+    '.git',
+    '.hg',
+    '.svn',
+    'node_modules',
+    'bower_components',
+    'dist',
+    'build',
+    'out',
+    '.next',
+    '.nuxt',
+    'target',
+    'vendor',
+    '.venv',
+    'venv',
+    '__pycache__',
+    '.idea',
+    '.vscode',
+    'coverage',
+  ]);
+  const UPLOAD_MAX_FILE_BYTES = 10 * 1024 * 1024;
+  const UPLOAD_CONCURRENCY = 4;
+  let uploading = false;
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  /** Works out which files to send and which to leave behind, with a reason each. */
+  function planUpload(files) {
+    const accepted = [];
+    const skipped = [];
+    for (const file of files) {
+      const relative = String(file.webkitRelativePath || file.name || '').split('\\').join('/');
+      if (!relative) {
+        skipped.push({ path: '(unnamed)', reason: 'no path' });
+        continue;
+      }
+      const parts = relative.split('/').filter(Boolean);
+      const ignored = parts.slice(0, -1).find((part) => UPLOAD_IGNORED_DIRS.has(part));
+      if (ignored) {
+        skipped.push({ path: relative, reason: `inside ${ignored}/` });
+        continue;
+      }
+      if (file.size > UPLOAD_MAX_FILE_BYTES) {
+        skipped.push({ path: relative, reason: `larger than ${formatBytes(UPLOAD_MAX_FILE_BYTES)}` });
+        continue;
+      }
+      accepted.push({ file, relative });
+    }
+    return { accepted, skipped };
+  }
+
+  /** Uploads a folder the browser handed us, then points the scan at it. */
+  async function uploadRepository(fileList) {
+    if (uploading) return;
+    const { accepted, skipped } = planUpload(Array.from(fileList ?? []));
+    if (accepted.length === 0) {
+      setStatus(skipped.length ? `nothing to upload — ${skipped.length} file(s) skipped` : 'no files chosen', true);
+      return;
+    }
+
+    uploading = true;
+    const button = document.getElementById('upload-button');
+    button.disabled = true;
+    setStatus(`uploading ${accepted.length} file(s)…`, false);
+
+    try {
+      const startResponse = await fetch('/api/upload', { method: 'POST' });
+      const session = await startResponse.json();
+      if (!startResponse.ok) throw new Error(session.error || `upload failed (${startResponse.status})`);
+
+      let done = 0;
+      let bytes = 0;
+      const queue = [...accepted];
+      const worker = async () => {
+        for (;;) {
+          const item = queue.shift();
+          if (!item) return;
+          const response = await fetch(`/api/upload/${session.id}?path=${encodeURIComponent(item.relative)}`, {
+            method: 'PUT',
+            body: item.file,
+          });
+          if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            throw new Error(body.error || `upload failed for ${item.relative}`);
+          }
+          done += 1;
+          bytes += item.file.size;
+          if (done === 1 || done % 25 === 0 || done === accepted.length) {
+            setStatus(`uploading ${done}/${accepted.length} files (${formatBytes(bytes)})…`, false);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, accepted.length) }, worker));
+
+      const commitResponse = await fetch(`/api/upload/${session.id}/commit`, { method: 'POST' });
+      const summary = await commitResponse.json();
+      if (!commitResponse.ok) throw new Error(summary.error || `commit failed (${commitResponse.status})`);
+
+      document.getElementById('root-dir').value = summary.rootDir;
+      const skipNote = skipped.length ? `, ${skipped.length} skipped` : '';
+      setStatus(
+        `uploaded ${summary.files} file(s) (${formatBytes(summary.bytes)}${skipNote}) — press Scan`,
+        false,
+      );
+    } catch (error) {
+      setStatus(`upload failed: ${error.message}`, true);
+    } finally {
+      uploading = false;
+      button.disabled = false;
+      document.getElementById('upload-input').value = '';
+    }
+  }
+
   async function handleScan(event) {
     event.preventDefault();
     const button = document.getElementById('scan-button');
@@ -672,6 +792,12 @@
     document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);
 
     document.getElementById('browse-button').addEventListener('click', openBrowser);
+    document.getElementById('upload-button').addEventListener('click', () => {
+      document.getElementById('upload-input').click();
+    });
+    document.getElementById('upload-input').addEventListener('change', (event) => {
+      void uploadRepository(event.target.files);
+    });
     document.getElementById('pick-folder').addEventListener('click', () => {
       void pickNative('folder');
     });

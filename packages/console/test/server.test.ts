@@ -11,6 +11,12 @@ import {
   type PickResult,
   type StartedConsole,
 } from '../src/server';
+import {
+  createUploadStore,
+  MAX_UPLOAD_DEPTH,
+  MAX_UPLOAD_FILE_BYTES,
+  resolveUploadPath,
+} from '../src/upload';
 
 const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
 
@@ -360,6 +366,147 @@ describe('console server', () => {
     it('refuses a method other than POST', async () => {
       const response = await fetch(`${pickerStarted.url}/api/pick`);
       expect(response.status).toBe(405);
+    });
+  });
+
+  describe('folder upload', () => {
+    let uploadStarted: StartedConsole;
+    let base: string;
+
+    beforeAll(async () => {
+      base = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-upload-store-'));
+      uploadStarted = await startConsole({
+        port: 0,
+        defaultRoot: fixture,
+        fixtures: [fixture],
+        uploads: createUploadStore(path.join(base, 'uploads')),
+      });
+    });
+
+    afterAll(async () => {
+      await uploadStarted.close();
+      fs.rmSync(base, { recursive: true, force: true });
+    });
+
+    async function startSession(): Promise<{ id: string; root: string }> {
+      const response = await fetch(`${uploadStarted.url}/api/upload`, { method: 'POST' });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { id: string; root: string };
+    }
+
+    async function put(id: string, relative: string, body: string): Promise<Response> {
+      return fetch(`${uploadStarted.url}/api/upload/${id}?path=${encodeURIComponent(relative)}`, {
+        method: 'PUT',
+        body,
+      });
+    }
+
+    it('stores files under their relative paths and returns the directory to scan', async () => {
+      const session = await startSession();
+      expect(session.root.startsWith(path.join(base, 'uploads'))).toBe(true);
+
+      expect((await put(session.id, 'repo/src/app.js', 'module.exports = 1;')).status).toBe(200);
+      expect((await put(session.id, 'repo/src/util/../helper.js', 'export const a = 1;')).status).toBe(400);
+      const backslash = String.fromCharCode(92);
+      expect((await put(session.id, ['repo', 'src', 'win.js'].join(backslash), 'const w = 1;')).status).toBe(200);
+      expect((await put(session.id, 'repo/README.md', '# readme')).status).toBe(200);
+
+      const summary = (await (
+        await fetch(`${uploadStarted.url}/api/upload/${session.id}/commit`, { method: 'POST' })
+      ).json()) as { rootDir: string; files:number; bytes: number; skipped: unknown[] };
+
+      expect(summary.rootDir).toBe(session.root);
+      expect(summary.files).toBe(3);
+      expect(summary.bytes).toBe('module.exports = 1;'.length + 'const w = 1;'.length + '# readme'.length);
+      expect(fs.readFileSync(path.join(session.root, 'repo', 'src', 'app.js'), 'utf8')).toBe('module.exports = 1;');
+      expect(fs.readFileSync(path.join(session.root, 'repo', 'src', 'win.js'), 'utf8')).toBe('const w = 1;');
+      expect(fs.readFileSync(path.join(session.root, 'repo', 'README.md'), 'utf8')).toBe('# readme');
+    });
+
+    it('refuses every path that would leave the session directory', async () => {
+      const session = await startSession();
+      const backslash = String.fromCharCode(92);
+      const nul = String.fromCharCode(0);
+      const unsafe = [
+        '/etc/passwd',
+        'C:' + backslash + 'Windows' + backslash + 'evil.txt',
+        '../escape.txt',
+        'sub/../../escape.txt',
+        '..' + backslash + 'escape.txt',
+        'nul' + nul + 'byte.txt',
+        '',
+        Array.from({ length: MAX_UPLOAD_DEPTH + 1 }, (_, index) => `d${index}`).join('/') + '/deep.txt',
+      ];
+
+      for (const relative of unsafe) {
+        const response = await put(session.id, relative, 'payload');
+        expect(response.status, `expected 400 for ${JSON.stringify(relative)}`).toBe(400);
+      }
+
+      // Nothing escaped: neither the session root nor its parents grew a file.
+      expect(fs.readdirSync(session.root)).toEqual([]);
+      expect(fs.existsSync(path.join(base, 'escape.txt'))).toBe(false);
+      expect(fs.existsSync(path.join(path.dirname(base), 'escape.txt'))).toBe(false);
+    });
+
+    it('answers 404 for an unknown session, 409 after commit and 400 for an empty commit', async () => {
+      const unknown = await put('00000000-0000-4000-8000-000000000000', 'a.js', 'x');
+      expect(unknown.status).toBe(404);
+
+      const session = await startSession();
+      const empty = await fetch(`${uploadStarted.url}/api/upload/${session.id}/commit`, { method: 'POST' });
+      expect(empty.status).toBe(400);
+      expect(((await empty.json()) as { error: string }).error).toContain('no files');
+
+      await put(session.id, 'a.js', 'x');
+      expect((await fetch(`${uploadStarted.url}/api/upload/${session.id}/commit`, { method: 'POST' })).status).toBe(
+        200,
+      );
+      expect((await put(session.id, 'b.js', 'y')).status).toBe(409);
+    });
+
+    it('refuses a file larger than the per-file cap', async () => {
+      const session = await startSession();
+      const oversized = Buffer.alloc(MAX_UPLOAD_FILE_BYTES + 1, 0x61);
+      const response = await fetch(`${uploadStarted.url}/api/upload/${session.id}?path=big.bin`, {
+        method: 'PUT',
+        body: oversized,
+      });
+      expect(response.status).toBe(413);
+      expect(fs.readdirSync(session.root)).toEqual([]);
+    });
+
+    it('discards a session on DELETE and then forgets it', async () => {
+      const session = await startSession();
+      await put(session.id, 'a.js', 'x');
+
+      const removed = await fetch(`${uploadStarted.url}/api/upload/${session.id}`, { method: 'DELETE' });
+      expect(removed.status).toBe(200);
+      expect(fs.existsSync(session.root)).toBe(false);
+
+      const again = await fetch(`${uploadStarted.url}/api/upload/${session.id}`, { method: 'DELETE' });
+      expect(again.status).toBe(404);
+    });
+
+    it('refuses methods the route does not implement', async () => {
+      const session = await startSession();
+      expect((await fetch(`${uploadStarted.url}/api/upload`)).status).toBe(405);
+      expect((await fetch(`${uploadStarted.url}/api/upload/${session.id}`, { method: 'POST' })).status).toBe(405);
+      expect((await fetch(`${uploadStarted.url}/api/upload/${session.id}/commit`)).status).toBe(405);
+      expect((await fetch(`${uploadStarted.url}/api/upload/${session.id}/nope`)).status).toBe(404);
+    });
+
+    it('resolves only paths that stay inside the root', () => {
+      const root = path.join(base, 'root');
+      const backslash = String.fromCharCode(92);
+      expect(resolveUploadPath(root, 'a/b.js')).toBe(path.join(root, 'a', 'b.js'));
+      expect(resolveUploadPath(root, 'a' + backslash + 'b.js')).toBe(path.join(root, 'a', 'b.js'));
+      expect(resolveUploadPath(root, 'a//b.js')).toBe(path.join(root, 'a', 'b.js'));
+      expect(resolveUploadPath(root, '../x')).toBeNull();
+      expect(resolveUploadPath(root, '/x')).toBeNull();
+      expect(resolveUploadPath(root, 'C:/x')).toBeNull();
+      expect(resolveUploadPath(root, 'a/../b')).toBeNull();
+      expect(resolveUploadPath(root, '')).toBeNull();
     });
   });
 

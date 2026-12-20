@@ -308,24 +308,32 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   and the context budget (which files were analysed and why).
 - `POST /api/scan` runs `analyze()`; `POST /api/report` re-runs the scan and returns SARIF 2.1.0 or
   the idempotent PR-comment Markdown (the UI offers "Download SARIF" and "Copy PR comment").
-- **Native dialog:** `Choose folder…` and `Choose file…` open the operating system's own dialog from
-  the local server (`POST /api/pick`) and take the answer — a browser cannot learn a real path from
-  `<input type="file">`, so the dialog is driven server-side. Windows uses a PowerShell
-  `FolderBrowserDialog` / `OpenFileDialog` (kind and start path are base64-encoded into the script,
-  never interpolated), owned by an invisible top-most form so it opens above the browser; macOS uses
-  `osascript`, Linux `zenity`. Choosing a file fills the Repository field with the folder that
-  contains it, because the engine scans directories. One dialog at a time (`409` otherwise), foreign
-  `Origin` refused (`403`), the child process is killed when the browser goes away, and a dialog left
-  open for 10 minutes is closed.
-- **In-page list:** `List…` still opens the folder browser inside the page — `GET /api/browse?path=`
-  lists sub-directories only (parent path, 500-entry cap with `truncated`; `400` for a file, `404`
-  missing, `403` unreadable), with click-to-enter, `↑ Up`, a path box (`Go`/Enter), `Use this
-  folder`, and `Esc`/Cancel.
-- **37 tests:** 26 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
-  Markdown, bad input, method rejection, the browse endpoint, and the picker's request handling,
-  cancellation, failures, 409/403/405 and the script builder) plus 11 client tests that run the real
-  `public/app.js` in a `vm` with a minimal DOM stub against a real server (list open/navigate/up/typed
-  path/bad path/select/Esc, and the native buttons: folder, file, cancel, failure, one-at-a-time).
+- **Local path:** the Repository field takes a path, and there are three ways to fill it without
+  pasting one: `Choose folder…` and `Choose file…` open the operating system's own dialog from the
+  local server (`POST /api/pick` — a browser cannot learn a real path from `<input type="file">`),
+  and `List…` browses folders inside the page (`GET /api/browse?path=`, sub-directories only,
+  parent path, 500-entry cap with `truncated`; `400` file, `404` missing, `403` unreadable).
+  Windows drives a PowerShell `FolderBrowserDialog`/`OpenFileDialog` (kind and start path
+  base64-encoded into the script, never interpolated), macOS `osascript`, Linux `zenity`; one dialog
+  at a time (`409`), foreign `Origin` refused (`403`), the child is killed when the browser goes
+  away, and a dialog left open for 10 minutes is closed. Choosing a file fills the field with the
+  folder that contains it, because the engine scans directories.
+- **Upload a repo:** `Upload repo…` opens the browser's folder picker and uploads the whole folder
+  into a temporary workspace (`POST /api/upload` opens a session, `PUT /api/upload/<id>?path=<relative>`
+  stores one file, `POST /api/upload/<id>/commit` closes it and returns the directory to scan,
+  `DELETE /api/upload/<id>` discards it). The client skips `.git`, `node_modules`, build output and
+  other dependency folders and files over 10 MB, and reports how many it skipped; the server refuses
+  any path that would leave the session directory (absolute, drive letter, `..`, NUL, too deep) and
+  caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
+  directory, never inside a user repository, and directories older than 6 hours are removed at
+  start-up.
+- **48 tests:** 33 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+  Markdown, bad input, method rejection, the browse endpoint, the picker's request handling,
+  cancellation, failures, 409/403/405, the script builder, and the upload session: paths, escapes,
+  sizes, commit, delete, methods) plus 15 client tests that run the real `public/app.js` in a `vm`
+  with a minimal DOM stub against a real server (list open/navigate/up/typed path/bad path/select/Esc,
+  native buttons: folder/file/cancel/failure/one-at-a-time, and upload: picker, relative paths,
+  skips, empty choice).
 
 ```bash
 pnpm build
@@ -334,14 +342,17 @@ node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
 
 Known limits: scanning is synchronous (a slow repository blocks the request), and the
 console has no authentication — it must stay on localhost (`/api/pick` additionally refuses a
-foreign `Origin`, but any local page with the right origin can open a dialog). The folder browser
-was verified through the endpoint and the vm-based client test; it has **not** been clicked in a
-real browser here, so layout, focus order and scroll behaviour are unverified. The native dialog
-was verified end to end on Windows only: a `POST /api/pick` request stayed pending for 12 s
-(the dialog was up and waiting) and no `powershell.exe` was left behind after the client hung up —
-but nobody picked a path, so the chosen-path round trip and the "above the browser" placement are
-unverified, as are the macOS and Linux paths entirely. The Next.js + React Flow
-dashboard from the PRD remains milestone 8.
+foreign `Origin`, but any local page with the right origin can open a dialog). The UI was verified
+through the endpoints and the vm-based client tests; it has **not** been clicked in a real browser
+here, so layout, focus order, scroll behaviour and whether the browser's folder picker offers the
+"Folder:" workflow the way the recorded reference does are unverified. The native dialog was checked
+only as "it opens and waits" — a `POST /api/pick` request stayed pending for 12 s and left no
+`powershell.exe` behind after the client hung up; nobody picked a path, so the chosen-path round trip
+and the placement above the browser are unverified, and the macOS/Linux paths were never run. Only
+the Windows path of the uploader was exercised live: a session, three `PUT`s, a refused traversal,
+`commit`, a real scan of the uploaded directory (`BLOCK`, 2 findings) and `DELETE`. Not implemented:
+uploading a `.zip`, drag-and-drop of a folder, cancelling an upload in progress, and a progress bar
+(the status line reports progress instead).
 
 ## Milestone 10 — benchmarks at scale, adversarial evaluation, load test ✅
 
@@ -631,7 +642,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 37 |
+| console | `pnpm --filter @proofgate/console run test` | 48 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

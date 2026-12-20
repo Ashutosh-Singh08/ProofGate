@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { createUploadStore, MAX_UPLOAD_FILE_BYTES, UploadError, type UploadStore } from './upload';
 import { ALL_RULES, analyze, toMarkdown, toSarifJson } from '@proofgate/core';
 import type { ScanMode } from '@proofgate/types';
 
@@ -14,6 +15,8 @@ export interface ConsoleOptions {
   publicDir?: string;
   /** Native dialog implementation; defaults to the operating system's own picker. */
   pick?: Picker;
+  /** Upload workspace; defaults to a temporary directory under the OS temp dir. */
+  uploads?: UploadStore;
 }
 
 export type PickKind = 'folder' | 'file';
@@ -77,6 +80,41 @@ function readBody(request: http.IncomingMessage): Promise<string> {
       chunks.push(chunk);
     });
     request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    request.on('error', reject);
+  });
+}
+
+/**
+ * Binary body with a hard cap.
+ *
+ * An oversized upload is drained rather than killed, so the browser receives
+ * the 413 instead of a connection reset; a body that keeps growing past the
+ * drain limit is destroyed, because at that point it is abuse.
+ */
+function readBuffer(request: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const drainLimit = maxBytes * 4 + 1024 * 1024;
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+
+    request.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        tooLarge = true;
+        chunks.length = 0;
+      } else if (!tooLarge) {
+        chunks.push(chunk);
+      }
+      if (size > drainLimit) {
+        reject(new UploadError(`file larger than ${maxBytes} bytes`, 413));
+        request.destroy();
+      }
+    });
+    request.on('end', () => {
+      if (tooLarge) reject(new UploadError(`file larger than ${maxBytes} bytes`, 413));
+      else resolve(Buffer.concat(chunks));
+    });
     request.on('error', reject);
   });
 }
@@ -328,7 +366,69 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
   const fixtures = options.fixtures ?? [];
   const publicDir = options.publicDir ?? path.resolve(__dirname, '..', 'public');
   const pick = options.pick ?? createPlatformPicker();
+  const uploads = options.uploads ?? createUploadStore();
   let pickerBusy = false;
+
+  /**
+   * Folder upload: `POST /api/upload` opens a session, `PUT /api/upload/<id>?path=<relative>`
+   * stores one file with its path relative to the chosen folder, `POST /api/upload/<id>/commit`
+   * closes the session and returns the directory to scan, `DELETE /api/upload/<id>` discards it.
+   */
+  async function handleUpload(
+    request: http.IncomingMessage,
+    response: http.ServerResponse,
+    url: URL,
+    route: string,
+  ): Promise<void> {
+    const method = request.method ?? 'GET';
+    try {
+      if (route === '/api/upload') {
+        if (method !== 'POST') {
+          sendJson(response, 405, { error: 'method not allowed' });
+          return;
+        }
+        const session = uploads.start();
+        sendJson(response, 200, { id: session.id, root: session.root });
+        return;
+      }
+
+      const rest = route.slice('/api/upload/'.length);
+      const commit = rest.endsWith('/commit');
+      const id = commit ? rest.slice(0, -'/commit'.length) : rest;
+      if (id.length === 0 || id.includes('/')) {
+        sendJson(response, 404, { error: 'not found' });
+        return;
+      }
+
+      if (commit) {
+        if (method !== 'POST') {
+          sendJson(response, 405, { error: 'method not allowed' });
+          return;
+        }
+        sendJson(response, 200, uploads.commit(id));
+        return;
+      }
+
+      if (method === 'DELETE') {
+        const removed = uploads.remove(id);
+        sendJson(response, removed ? 200 : 404, removed ? { removed: true } : { error: 'unknown upload session' });
+        return;
+      }
+
+      if (method !== 'PUT') {
+        sendJson(response, 405, { error: 'method not allowed' });
+        return;
+      }
+
+      const relative = url.searchParams.get('path') ?? '';
+      const body = await readBuffer(request, MAX_UPLOAD_FILE_BYTES);
+      const result = uploads.write(id, relative, body);
+      sendJson(response, 200, { stored: true, files: result.files, bytes: result.bytes });
+    } catch (error) {
+      const status = error instanceof UploadError ? error.status : 500;
+      sendJson(response, status, { error: (error as Error).message });
+    }
+  }
 
   return http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
@@ -373,6 +473,11 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
         // Permission denied and friends: say so instead of pretending it is empty.
         sendJson(response, 403, { error: `cannot read directory: ${absolute}` });
       }
+      return;
+    }
+
+    if (route === '/api/upload' || route.startsWith('/api/upload/')) {
+      void handleUpload(request, response, url, route);
       return;
     }
 

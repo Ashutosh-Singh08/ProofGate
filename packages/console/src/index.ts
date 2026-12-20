@@ -14,6 +14,16 @@ export {
   PickerUnsupportedError,
   startConsole,
 } from './server';
+export {
+  createUploadStore,
+  MAX_UPLOAD_DEPTH,
+  MAX_UPLOAD_FILES,
+  MAX_UPLOAD_FILE_BYTES,
+  MAX_UPLOAD_TOTAL_BYTES,
+  resolveUploadPath,
+  UploadError,
+} from './upload';
+export type { SkippedFile, UploadSession, UploadStore, UploadSummary } from './upload';
 export type {
   BrowseEntry,
   BrowseResponse,

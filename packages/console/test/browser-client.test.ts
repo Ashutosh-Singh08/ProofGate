@@ -3,6 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startConsole, type PickRequest, type PickResult, type StartedConsole } from '../src/server';
+import { createUploadStore } from '../src/upload';
 
 /**
  * Smoke test for `public/app.js`.
@@ -32,6 +33,7 @@ class FakeNode {
   value = '';
   id = '';
   focused = false;
+  files: unknown[] = [];
 
   constructor(tagName: string, isText = false) {
     this.tagName = tagName;
@@ -82,6 +84,10 @@ class FakeNode {
 
   focus(): void {
     this.focused = true;
+  }
+
+  click(): void {
+    this.dispatch('click');
   }
 
   requestSubmit(): void {
@@ -387,5 +393,103 @@ describe('console client (native dialog buttons)', () => {
     release({ path: tree, folder: tree, cancelled: false });
     await until(() => harness.get('pick-folder').disabled === false);
     expect(harness.get('root-dir').value).toBe(tree);
+  });
+});
+
+describe('console client (folder upload)', () => {
+  let started: StartedConsole;
+  let base: string;
+  let storeBase: string;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    base = fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'proofgate-upload-client-'));
+    storeBase = path.join(base, 'uploads');
+    started = await startConsole({
+      port: 0,
+      defaultRoot: base,
+      fixtures: [],
+      uploads: createUploadStore(storeBase),
+    });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  /** A stand-in for a browser File: a real Blob that the server can receive. */
+  function uploadFile(relativePath: string, content: string, size?: number): Blob {
+    const file = new Blob([content], { type: 'text/plain' });
+    Object.defineProperty(file, 'webkitRelativePath', { value: relativePath });
+    Object.defineProperty(file, 'name', { value: relativePath.split('/').pop() });
+    if (size !== undefined) Object.defineProperty(file, 'size', { value: size });
+    return file;
+  }
+
+  it('opens the browser picker from the button', async () => {
+    let clicked = 0;
+    harness.get('upload-input').addEventListener('click', () => {
+      clicked += 1;
+    });
+
+    harness.get('upload-button').dispatch('click');
+    expect(clicked).toBe(1);
+  });
+
+  it('uploads a folder, keeps its relative paths and points the scan at it', async () => {
+    const input = harness.get('upload-input');
+    input.files = [
+      uploadFile('my-repo/src/app.js', 'const a = 1;'),
+      uploadFile('my-repo/src/lib/util.js', 'export const b = 2;'),
+      uploadFile('my-repo/README.md', '# hello'),
+    ];
+    input.dispatch('change');
+
+    await until(() => harness.get('status').textContent.startsWith('uploaded'));
+
+    const root = harness.get('root-dir').value;
+    expect(root.startsWith(storeBase)).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'my-repo', 'src', 'app.js'), 'utf8')).toBe('const a = 1;');
+    expect(fs.readFileSync(path.join(root, 'my-repo', 'src', 'lib', 'util.js'), 'utf8')).toBe('export const b = 2;');
+    expect(fs.readFileSync(path.join(root, 'my-repo', 'README.md'), 'utf8')).toBe('# hello');
+    expect(harness.get('status').textContent).toContain('uploaded 3 file(s)');
+    expect(harness.get('upload-button').disabled).toBe(false);
+  });
+
+  it('skips dependencies, VCS data and oversized files, and says how many', async () => {
+    const input = harness.get('upload-input');
+    input.files = [
+      uploadFile('other/node_modules/left-pad/index.js', 'module.exports = 1;'),
+      uploadFile('other/.git/config', '[core]'),
+      uploadFile('other/huge.bin', 'x', 11 * 1024 * 1024),
+      uploadFile('other/keep.js', 'const keep = true;'),
+    ];
+    input.dispatch('change');
+
+    await until(() => harness.get('status').textContent.startsWith('uploaded'));
+
+    const root = harness.get('root-dir').value;
+    expect(harness.get('status').textContent).toContain('3 skipped');
+    expect(fs.existsSync(path.join(root, 'other', 'keep.js'))).toBe(true);
+    expect(fs.existsSync(path.join(root, 'other', 'node_modules'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'other', '.git'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'other', 'huge.bin'))).toBe(false);
+  });
+
+  it('refuses an empty choice and a choice made of nothing but skipped files', async () => {
+    const input = harness.get('upload-input');
+
+    input.files = [];
+    input.dispatch('change');
+    await until(() => harness.get('status').textContent.includes('no files chosen'));
+    expect(harness.get('status').className).toContain('error');
+
+    input.files = [uploadFile('x/node_modules/pkg/index.js', '1')];
+    input.dispatch('change');
+    await until(() => harness.get('status').textContent.includes('nothing to upload'));
+    expect(harness.get('status').className).toContain('error');
   });
 });
