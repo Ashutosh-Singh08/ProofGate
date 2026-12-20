@@ -167,6 +167,21 @@ button.ghost:disabled { background: #f1f5f9; border-color: #d5dee8; color: #7b87
 
 #scan-button { padding: 0 22px; }
 
+/* ----------------------------------------------------------- clone bar */
+
+.clone-bar {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  padding: 10px 20px 12px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.clone-bar .field.grow { flex: 1 1 320px; min-width: 260px; }
+.clone-bar button { height: 36px; }
+
 /* --------------------------------------------------------- quick picks */
 
 .quick-picks {
@@ -522,6 +537,7 @@ table.trace td.dir { font-family: var(--mono); font-size: 11px; }
   .sidebar { position: static; max-height: none; }
   .summary { grid-template-columns: repeat(2, 1fr); }
   .field.grow { min-width: 240px; flex-basis: 100%; }
+  .clone-bar .field.grow { flex-basis: 100%; }
 }
 
 /* -------------------------------------------------------- folder browser */

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { locate, LocateError, type LocateRequest } from './locate';
+import { cloneRepository, CloneError, type GitRunner } from './clone';
 import { createUploadStore, MAX_UPLOAD_FILE_BYTES, UploadError, type UploadStore } from './upload';
 import { ALL_RULES, analyze, toMarkdown, toSarifJson } from '@proofgate/core';
 import type { ScanMode } from '@proofgate/types';
@@ -17,6 +18,10 @@ export interface ConsoleOptions {
   uploads?: UploadStore;
   /** Restrict `POST /api/locate` to these roots; tests use it, the UI never does. */
   locateRoots?: string[];
+  /** Where `POST /api/clone` writes clones; defaults to a directory under the OS temp dir. */
+  cloneBaseDir?: string;
+  /** Test seam: replaces the real `git` for `POST /api/clone`. */
+  cloneGit?: GitRunner;
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -39,6 +44,21 @@ function sendJson(response: http.ServerResponse, status: number, payload: unknow
     'cache-control': 'no-store',
   });
   response.end(body);
+}
+
+/**
+ * The answer to a lookup or a clone is a path on this machine, so only the
+ * console's own page may ask for it.
+ */
+function originAllowed(request: http.IncomingMessage): boolean {
+  const origin = request.headers.origin;
+  const host = request.headers.host;
+  if (!origin || !host) return true;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
 }
 
 function readBody(request: http.IncomingMessage): Promise<string> {
@@ -286,6 +306,49 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       return;
     }
 
+    if (route === '/api/clone') {
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: 'method not allowed' });
+        return;
+      }
+      if (!originAllowed(request)) {
+        sendJson(response, 403, { error: 'cross-origin clone requests are refused' });
+        return;
+      }
+
+      void (async (): Promise<void> => {
+        try {
+          const raw = await readBuffer(request, MAX_BODY_BYTES);
+          let parsed: unknown;
+          try {
+            parsed = raw.length > 0 ? JSON.parse(raw.toString('utf8')) : {};
+          } catch {
+            sendJson(response, 400, { error: 'body must be JSON' });
+            return;
+          }
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            sendJson(response, 400, { error: 'body must be a JSON object' });
+            return;
+          }
+          const link = (parsed as { url?: unknown }).url;
+          if (typeof link !== 'string') {
+            sendJson(response, 400, { error: 'url must be a string' });
+            return;
+          }
+
+          const result = await cloneRepository(link, {
+            baseDir: options.cloneBaseDir,
+            runGit: options.cloneGit,
+          });
+          sendJson(response, 200, result);
+        } catch (error) {
+          const status = error instanceof CloneError ? error.status : 500;
+          sendJson(response, status, { error: (error as Error).message });
+        }
+      })();
+      return;
+    }
+
     if (route === '/api/locate') {
       if (request.method !== 'POST') {
         sendJson(response, 405, { error: 'method not allowed' });
@@ -293,20 +356,9 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       }
 
       // The answer is a path on this machine, so only the console's own page may ask.
-      const origin = request.headers.origin;
-      const host = request.headers.host;
-      if (origin && host) {
-        let originHost: string;
-        try {
-          originHost = new URL(origin).host;
-        } catch {
-          sendJson(response, 403, { error: 'cross-origin locate requests are refused' });
-          return;
-        }
-        if (originHost !== host) {
-          sendJson(response, 403, { error: 'cross-origin locate requests are refused' });
-          return;
-        }
+      if (!originAllowed(request)) {
+        sendJson(response, 403, { error: 'cross-origin locate requests are refused' });
+        return;
       }
 
       void (async (): Promise<void> => {

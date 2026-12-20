@@ -6,6 +6,20 @@
  * context budget can be inspected interactively while the engine is built.
  */
 
+export {
+  CLONE_ALLOWED_HOSTS,
+  CLONE_MAX_BYTES,
+  CLONE_STALE_AFTER_MS,
+  CLONE_TIMEOUT_MS,
+  cloneArguments,
+  cloneRepository,
+  CloneError,
+  gitFailureReason,
+  parseRepoUrl,
+  runGit,
+} from './clone';
+export type { CloneOptions, CloneResult, GitRunner, RepoRef } from './clone';
+
 export { createConsoleServer, listDirectories, startConsole } from './server';
 export type { BrowseEntry, BrowseResponse, ConsoleOptions, ScanRequest, StartedConsole } from './server';
 

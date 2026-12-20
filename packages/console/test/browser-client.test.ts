@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startConsole, type StartedConsole } from '../src/server';
 import { createUploadStore } from '../src/upload';
+import type { GitRunner } from '../src/clone';
 
 /**
  * Smoke test for `public/app.js`.
@@ -642,5 +643,74 @@ describe('console client (plain-language summary)', () => {
     expect(withClass(body, 'plain-verdict-headline')[0]!.textContent).toBe('No blocking problems found');
     expect(withClass(body, 'plain-intro')[0]!.textContent).toContain('found no problems');
     expect(withClass(body, 'plain-item').length).toBe(0);
+  });
+});
+
+describe('console client (clone from a link)', () => {
+  let started: StartedConsole;
+  let workspace: string;
+  let cloneBase: string;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    workspace = fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'proofgate-clone-client-'));
+    cloneBase = path.join(workspace, 'clones');
+
+    const runner: GitRunner = async (args) => {
+      if (args.includes('clone')) {
+        const destination = args[args.length - 1] as string;
+        fs.mkdirSync(path.join(destination, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(destination, 'src', 'app.js'), 'const app = true;');
+      }
+      return { stdout: 'main', stderr: '' };
+    };
+
+    started = await startConsole({
+      port: 0,
+      defaultRoot: workspace,
+      fixtures: [],
+      cloneBaseDir: cloneBase,
+      cloneGit: runner,
+    });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  it('asks for a link before it does anything', () => {
+    harness.get('clone-url').value = '   ';
+    harness.get('clone-form').dispatch('submit');
+
+    expect(harness.get('status').className).toContain('error');
+    expect(harness.get('status').textContent).toContain('paste a repository link');
+  });
+
+  it('fills the repository field with the clone and starts a scan', async () => {
+    harness.get('clone-url').value = 'https://github.com/owner/repo';
+    harness.get('clone-form').dispatch('submit');
+
+    await until(
+      () =>
+        harness.get('root-dir').value.startsWith(path.resolve(cloneBase)) &&
+        harness.get('root-dir').value.endsWith('repo'),
+    );
+    await until(() => harness.get('layout').hidden === false, 60_000);
+
+    expect(fs.existsSync(path.join(harness.get('root-dir').value, 'src', 'app.js'))).toBe(true);
+    expect(harness.get('clone-button').disabled).toBe(false);
+  });
+
+  it('reports a link the server refuses and leaves the field alone', async () => {
+    const before = harness.get('root-dir').value;
+    harness.get('clone-url').value = 'https://example.com/owner/repo';
+    harness.get('clone-form').dispatch('submit');
+
+    await until(() => harness.get('status').textContent.includes('clone failed'));
+    expect(harness.get('status').className).toContain('error');
+    expect(harness.get('root-dir').value).toBe(before);
   });
 });

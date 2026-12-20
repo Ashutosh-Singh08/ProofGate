@@ -970,6 +970,58 @@
     }
   }
 
+
+  /* --------------------------------------------------------------- clone */
+
+  function formatBytes(bytes) {
+    const value = Number(bytes) || 0;
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  /**
+   * Clones a public repository from a link and scans the clone.
+   *
+   * The server only accepts http(s) links to a short list of public hosts and
+   * writes the clone into a temporary directory, so the Repository field is
+   * filled with that directory before the scan starts.
+   */
+  async function cloneFromUrl(event) {
+    event.preventDefault();
+    const input = document.getElementById('clone-url');
+    const button = document.getElementById('clone-button');
+    const url = input.value.trim();
+    if (url.length === 0) {
+      setStatus('paste a repository link first', true);
+      return;
+    }
+
+    button.disabled = true;
+    setStatus(`cloning ${url}…`, false);
+
+    try {
+      const response = await fetch('/api/clone', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `clone failed (${response.status})`);
+
+      document.getElementById('root-dir').value = body.rootDir;
+      setStatus(
+        `cloned ${body.name} (${body.files} files, ${formatBytes(body.bytes)}${body.branch ? `, branch ${body.branch}` : ''}) — scanning…`,
+        false,
+      );
+      document.getElementById('scan-form').requestSubmit();
+    } catch (error) {
+      setStatus(`clone failed: ${error.message}`, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   /* ------------------------------------------------------------- locate */
 
   const LOCATE_HEAD_BYTES = 1024;
@@ -1144,6 +1196,7 @@
 
   async function init() {
     document.getElementById('scan-form').addEventListener('submit', handleScan);
+    document.getElementById('clone-form').addEventListener('submit', cloneFromUrl);
     document.getElementById('download').addEventListener('click', downloadJson);
     document.getElementById('download-sarif').addEventListener('click', downloadSarif);
     document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);

@@ -342,6 +342,13 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   a second copy and then stops, so a successful answer carries `complete: false` — uniqueness is not
   established. Choosing a file fills the field with the folder that contains it, because the engine
   scans directories.
+- **Clone from a link:** a bar under the scan controls takes a public repository link, and
+  `Clone & scan` (`POST /api/clone`) clones it into a temporary directory, fills the Repository field
+  with that directory and starts the scan. Only http(s) links to github.com, gitlab.com, bitbucket.org,
+  codeberg.org, gitee.com and git.sr.ht are accepted — no credentials, no port, no query or fragment,
+  no other git transport — and the clone is one branch, one commit deep, without tags, with prompts
+  disabled, a 120 s timeout and a 400 MB cap that deletes an oversized clone. A failed, timed-out or
+  oversized clone leaves nothing behind, and clones older than 6 hours are removed at start-up.
 - **Upload a repo:** `Upload repo…` opens the browser's folder picker and uploads the whole folder
   into a temporary workspace (`POST /api/upload` opens a session, `PUT /api/upload/<id>?path=<relative>`
   stores one file, `POST /api/upload/<id>/commit` closes it and returns the directory to scan,
@@ -351,13 +358,16 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
   start-up.
-- **64 tests:** 32 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+- **82 tests:** 35 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
   Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
   not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
-  wrong method — and the upload session:
+  wrong method — `POST /api/clone` — success, refusals before git runs, foreign origin, wrong method —
+  and the upload session:
   paths, escapes, sizes, commit, delete, methods), 10 unit tests for the lookup itself (all samples
   must match, listed files rule out a twin, missing/wrong-size/escaping listing, ambiguity, wrong
-  content, depth limit, file match, request validation, search roots), plus 22 client tests that run
+  content, depth limit, file match, request validation, search roots), 12 for the clone module (link
+  parsing, every refusal rule, the git failure reason, the clone arguments, success, cleanup after a
+  failure, the size cap, the stale sweep), plus 25 client tests that run
   the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
   open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
   the field, two copies refused, nothing found, folder of a picked file, dismissed picker; upload:
@@ -365,7 +375,8 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   checks the finding fields render as `dt`/`dd` rows and that the export buttons appear; and the
   plain-language panel: disabled before a scan, verdict headline, the same number of items and the
   same severities as the badge list, a file and line on every item, the close button, and the wording
-  for a scan that found nothing). The stub reads `hidden` and `disabled` from the markup, as a browser
+  for a scan that found nothing; and the clone bar: no link, a refused link, and a clone that fills
+  the field and starts the scan). The stub reads `hidden` and `disabled` from the markup, as a browser
   would.
 
 ```bash
@@ -374,13 +385,22 @@ node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
 ```
 
 Known limits: scanning is synchronous (a slow repository blocks the request), and the
-console has no authentication — it must stay on localhost (`/api/locate` refuses a foreign `Origin`,
-but any local page with the right origin can ask for a lookup). The UI was verified through the
+console has no authentication — it must stay on localhost (`/api/locate` and `/api/clone` refuse a
+foreign `Origin`, but any local page with the right origin can ask for a lookup or a clone). The UI was verified through the
 endpoints, the vm-based client tests and — for the new white/light-blue theme and the button
 placement — headless Chrome screenshots at 1440 px and 900 px wide (start page, a real scan of
 `benchmarks/fixtures/express-vuln` with 21 findings and `BLOCK`, and the in-page folder browser).
 The plain-language panel was captured the same way (21 findings, `BLOCK`: "Do not ship this yet",
-11 critical / 4 high / 6 medium, `src/config.js, line 3` as the first item). Those screenshots showed a rendering bug the vm stub could not see — the finding key/value list
+11 critical / 4 high / 6 medium, `src/config.js, line 3` as the first item), and so was the clone bar:
+pasting `https://github.com/OWASP/NodeGoat` cloned the repository, filled the field with the clone
+directory and scanned it (45/45 files, 3 findings, `BLOCK`). Measured against GitHub from this
+machine: OWASP/NodeGoat cloned in 2.0 s (140 files, 3.97 MB, branch `master`, commit `c5cb68a7…`),
+sindresorhus/is in 2.4 s (48 files, 2.09 MB), and a link to a repository that does not exist failed
+in 1.5 s with git's own `fatal: repository … not found`. Cloning limits: only the default branch at
+one commit is fetched (so a `staged` scan of a clone has no base to compare with), submodules and
+Git LFS objects are not fetched, private repositories and hosts outside the list are refused, there
+is no cancel button and no progress bar while a clone runs, and only GitHub was exercised live — the
+other five hosts were never cloned. Those screenshots showed a rendering bug the vm stub could not see — the finding key/value list
 printed `[object HTMLElement]` because a nested `[dt, dd]` pair was stringified; `el()` now flattens
 one level and a client test covers it (it fails without the fix). Still unverified: nobody clicked
 through the page by hand, so hover/focus states, keyboard order and the browser's own folder picker
@@ -685,7 +705,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 64 |
+| console | `pnpm --filter @proofgate/console run test` | 82 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

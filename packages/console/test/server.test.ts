@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import { startConsole, type StartedConsole } from '../src/server';
+import type { GitRunner } from '../src/clone';
 import {
   createUploadStore,
   MAX_UPLOAD_DEPTH,
@@ -247,6 +248,103 @@ describe('console server', () => {
 
       const script = await (await fetch(`${started.url}/app.js`)).text();
       expect(script).toContain('/api/browse?path=');
+    });
+  });
+
+
+  describe('POST /api/clone', () => {
+    let cloneStarted: StartedConsole;
+    let workspace: string;
+    let cloneBase: string;
+    let gitCalls: string[][];
+
+    beforeAll(async () => {
+      workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-clone-route-'));
+      cloneBase = path.join(workspace, 'clones');
+      gitCalls = [];
+
+      // A stand-in for git: writes a small repository where the clone should go.
+      const runner: GitRunner = async (args) => {
+        gitCalls.push(args);
+        if (args.includes('clone')) {
+          const destination = args[args.length - 1] as string;
+          fs.mkdirSync(path.join(destination, 'src'), { recursive: true });
+          fs.writeFileSync(path.join(destination, 'src', 'app.js'), 'const app = true;');
+          return { stdout: '', stderr: '' };
+        }
+        if (args.includes('--abbrev-ref')) return { stdout: ['main', ''].join(String.fromCharCode(10)), stderr: '' };
+        return { stdout: ['deadbeef', ''].join(String.fromCharCode(10)), stderr: '' };
+      };
+
+      cloneStarted = await startConsole({
+        port: 0,
+        defaultRoot: workspace,
+        fixtures: [],
+        cloneBaseDir: cloneBase,
+        cloneGit: runner,
+      });
+    });
+
+    afterAll(async () => {
+      await cloneStarted.close();
+      fs.rmSync(workspace, { recursive: true, force: true });
+    });
+
+    async function clone(body: unknown, init: RequestInit = {}): Promise<{ status: number; body: any }> {
+      const response = await fetch(`${cloneStarted.url}/api/clone`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+        body: JSON.stringify(body),
+        ...init,
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    it('clones a public link into the clone directory and answers with what to scan', async () => {
+      const { status, body } = await clone({ url: 'https://github.com/owner/repo.git' });
+
+      expect(status).toBe(200);
+      expect(body.url).toBe('https://github.com/owner/repo');
+      expect(body.host).toBe('github.com');
+      expect(body.name).toBe('repo');
+      expect(body.branch).toBe('main');
+      expect(body.commit).toBe('deadbeef');
+      expect(body.files).toBe(1);
+      expect(path.dirname(body.rootDir)).toBe(path.resolve(cloneBase));
+      expect(fs.existsSync(path.join(body.rootDir, 'src', 'app.js'))).toBe(true);
+
+      const scan = await fetch(`${cloneStarted.url}/api/scan`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rootDir: body.rootDir }),
+      });
+      expect(scan.status).toBe(200);
+    });
+
+    it('refuses links it does not accept before git runs', async () => {
+      const before = gitCalls.length;
+
+      expect((await clone({ url: 'git@github.com:owner/repo.git' })).status).toBe(400);
+      expect((await clone({ url: 'https://example.com/owner/repo' })).status).toBe(400);
+      expect((await clone({ url: 'https://user:secret@github.com/owner/repo' })).status).toBe(400);
+      expect((await clone({ url: 42 })).status).toBe(400);
+      expect((await clone(undefined, { body: 'not json' })).status).toBe(400);
+      expect((await clone([1, 2, 3])).status).toBe(400);
+
+      expect(gitCalls.length).toBe(before);
+    });
+
+    it('refuses a foreign origin and a method other than POST', async () => {
+      const foreign = await clone(
+        { url: 'https://github.com/owner/repo' },
+        { headers: { origin: 'http://evil.example' } },
+      );
+      expect(foreign.status).toBe(403);
+
+      const own = await clone({ url: 'https://github.com/owner/repo' }, { headers: { origin: cloneStarted.url } });
+      expect(own.status).toBe(200);
+
+      expect((await fetch(`${cloneStarted.url}/api/clone`)).status).toBe(405);
     });
   });
 

@@ -71,6 +71,21 @@
       </div>
     </form>
 
+    <form class="clone-bar" id="clone-form">
+      <div class="field grow">
+        <label for="clone-url">Or paste a link to a public repository</label>
+        <input
+          id="clone-url"
+          name="repoUrl"
+          type="text"
+          placeholder="https://github.com/owner/repo"
+          spellcheck="false"
+          autocomplete="off"
+        />
+      </div>
+      <button type="submit" id="clone-button">Clone &amp; scan</button>
+    </form>
+
     <section class="quick-picks" id="quick-picks" hidden>
       <span class="muted">Quick picks:</span>
       <div id="fixture-list"></div>
