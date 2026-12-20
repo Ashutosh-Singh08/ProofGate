@@ -32,7 +32,8 @@
         node.setAttribute(key, String(value));
       }
     }
-    const list = Array.isArray(children) ? children : [children];
+    // `kvRow()` returns a [dt, dd] pair, so a children list can be nested one level deep.
+    const list = Array.isArray(children) ? children.flat() : [children];
     for (const child of list) {
       if (child === null || child === undefined || child === false) continue;
       node.append(child instanceof Node ? child : document.createTextNode(String(child)));
@@ -856,6 +857,7 @@
       state.selectedStep = null;
 
       document.getElementById('layout').hidden = false;
+      document.getElementById('results-toolbar').hidden = false;
       document.getElementById('download').disabled = false;
       document.getElementById('download-sarif').disabled = false;
       document.getElementById('copy-markdown').disabled = false;

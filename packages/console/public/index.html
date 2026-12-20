@@ -15,14 +15,18 @@
           <p class="tagline">Deterministic security gate &middot; exploit-verified findings</p>
         </div>
       </div>
+      <span id="engine-info" class="topbar-note">ProofGate engine &middot; local console</span>
+    </header>
 
-      <form class="scan-controls" id="scan-form">
-        <div class="field">
-          <label for="root-dir">Repository</label>
+    <form class="scan-bar" id="scan-form">
+      <div class="field grow">
+        <label for="root-dir">Repository</label>
+        <div class="field-row">
           <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
           <div class="field-actions">
             <button
               type="button"
+              class="ghost"
               id="locate-folder"
               title="Pick a folder in the browser; the console finds its real path on this machine"
             >
@@ -48,10 +52,13 @@
               List&hellip;
             </button>
           </div>
-          <input type="file" id="locate-folder-input" webkitdirectory directory multiple hidden />
-          <input type="file" id="locate-file-input" hidden />
-          <input type="file" id="upload-input" webkitdirectory directory multiple hidden />
         </div>
+        <input type="file" id="locate-folder-input" webkitdirectory directory multiple hidden />
+        <input type="file" id="locate-file-input" hidden />
+        <input type="file" id="upload-input" webkitdirectory directory multiple hidden />
+      </div>
+
+      <div class="scan-end">
         <label class="field narrow">
           <span>Mode</span>
           <select id="mode" name="mode">
@@ -59,9 +66,10 @@
             <option value="staged">staged diff</option>
           </select>
         </label>
+
         <button type="submit" id="scan-button">Scan</button>
-      </form>
-    </header>
+      </div>
+    </form>
 
     <section class="quick-picks" id="quick-picks" hidden>
       <span class="muted">Quick picks:</span>
@@ -71,6 +79,15 @@
     <section class="status" id="status" hidden></section>
 
     <section class="summary" id="summary" hidden></section>
+
+    <section class="results-toolbar" id="results-toolbar" hidden>
+      <span class="label">Export this scan</span>
+      <div class="actions">
+        <button type="button" class="ghost" id="download" disabled>Download JSON</button>
+        <button type="button" class="ghost" id="download-sarif" disabled>Download SARIF</button>
+        <button type="button" class="ghost" id="copy-markdown" disabled>Copy PR comment</button>
+      </div>
+    </section>
 
     <main class="layout" id="layout" hidden>
       <aside class="sidebar">
@@ -110,12 +127,7 @@
     </div>
 
     <footer class="footer">
-      <span id="engine-info" class="muted">ProofGate engine &middot; local console</span>
-      <div class="footer-actions">
-        <button type="button" id="download" disabled>Download JSON</button>
-        <button type="button" id="download-sarif" disabled>Download SARIF</button>
-        <button type="button" id="copy-markdown" disabled>Copy PR comment</button>
-      </div>
+      <span class="muted">ProofGate console &middot; runs on this machine only</span>
     </footer>
 
     <script src="/app.js"></script>

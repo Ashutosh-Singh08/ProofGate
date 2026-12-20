@@ -301,6 +301,14 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
 `packages/console` — a dependency-free local web UI over the **real** engine.
 
 - Node HTTP server bound to `127.0.0.1`; the UI only renders, the engine computes.
+- Look: white page and panels, light-blue bands and borders, black text; red, orange and green are
+  reserved for highlights (gate verdict, severity and gate badges, attack-path sink/source/guard
+  dots, remediation, warnings, error status). One light-blue primary button (`Scan`), everything
+  else is a white outlined button.
+- Layout: a brand strip, then one scan bar holding the Repository input with its four pickers on the
+  same line and `Mode` + `Scan` together at the right end (they stay together and right-aligned when
+  the bar wraps). The export buttons sit directly under the result summary and are hidden until a
+  scan has finished, instead of at the bottom of the page.
 - Views: gate verdict + counters (incl. summary-cache hits/misses and decision counters),
   filterable finding list (severity / gate action / rule / text), finding detail (CWE, CVSS vector,
   status, AST hash, decision id), **interactive attack path**
@@ -334,17 +342,18 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
   start-up.
-- **58 tests:** 32 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+- **60 tests:** 32 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
   Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
   not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
   wrong method — and the upload session:
   paths, escapes, sizes, commit, delete, methods), 10 unit tests for the lookup itself (all samples
   must match, listed files rule out a twin, missing/wrong-size/escaping listing, ambiguity, wrong
-  content, depth limit, file match, request validation, search roots), plus 16 client tests that run
+  content, depth limit, file match, request validation, search roots), plus 18 client tests that run
   the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
   open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
-  the field, two copies refused, nothing found, folder of a picked file, dismissed picker; and upload:
-  picker, relative paths, skips, empty choice).
+  the field, two copies refused, nothing found, folder of a picked file, dismissed picker; upload:
+  picker, relative paths, skips, empty choice; and a real scan of `benchmarks/fixtures/express-vuln`
+  that checks the finding fields render as `dt`/`dd` rows and that the export buttons appear).
 
 ```bash
 pnpm build
@@ -354,9 +363,14 @@ node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
 Known limits: scanning is synchronous (a slow repository blocks the request), and the
 console has no authentication — it must stay on localhost (`/api/locate` refuses a foreign `Origin`,
 but any local page with the right origin can ask for a lookup). The UI was verified through the
-endpoints and the vm-based client tests; it has **not** been clicked in a real browser here, so
-layout, focus order, scroll behaviour and whether the browser's own folder picker offers the
-"Folder:" workflow the way the recorded reference does are unverified. Measured on this machine
+endpoints, the vm-based client tests and — for the new white/light-blue theme and the button
+placement — headless Chrome screenshots at 1440 px and 900 px wide (start page, a real scan of
+`benchmarks/fixtures/express-vuln` with 21 findings and `BLOCK`, and the in-page folder browser).
+Those screenshots showed a rendering bug the vm stub could not see — the finding key/value list
+printed `[object HTMLElement]` because a nested `[dt, dd]` pair was stringified; `el()` now flattens
+one level and a client test covers it (it fails without the fix). Still unverified: nobody clicked
+through the page by hand, so hover/focus states, keyboard order and the browser's own folder picker
+are unchecked. Measured on this machine
 (Windows, `127.0.0.1:26286`), a folder with three fingerprint files and five listed files was found
 in 1.2–1.3 s three times out of three (`200 found`, `complete: false`), a picked file was located in
 1.3 s, a folder that is missing or contradicts one listed file cost the full 8 s budget and returned
@@ -657,7 +671,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 58 |
+| console | `pnpm --filter @proofgate/console run test` | 60 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

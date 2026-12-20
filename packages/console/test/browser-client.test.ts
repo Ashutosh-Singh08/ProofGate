@@ -155,7 +155,19 @@ function mount(baseUrl: string): Harness {
   for (const match of html.matchAll(/id="([^"]+)"/gu)) ids.add(match[1]!);
   for (const match of script.matchAll(/getElementById\('([^']+)'\)/gu)) ids.add(match[1]!);
 
+  // Elements the markup ships with the `hidden` attribute start hidden, as in a browser.
+  const hiddenIds = new Set<string>();
+  for (const match of html.matchAll(/<[a-z][^>]*>/giu)) {
+    const tag = match[0];
+    const id = /id="([^"]+)"/u.exec(tag)?.[1];
+    if (id && /\shidden(?:\s|>|=)/u.test(tag)) hiddenIds.add(id);
+  }
+
   const { document, registry } = buildDocument([...ids]);
+  for (const id of hiddenIds) {
+    const node = registry.get(id);
+    if (node) node.hidden = true;
+  }
 
   const context: Record<string, unknown> = {
     document,
@@ -486,5 +498,45 @@ describe('console client (folder upload)', () => {
     input.dispatch('change');
     await until(() => harness.get('status').textContent.includes('nothing to upload'));
     expect(harness.get('status').className).toContain('error');
+  });
+});
+
+describe('console client (scan result)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    started = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+  });
+
+  it('shows the finding fields as key/value rows rather than one text blob', async () => {
+    // Hidden until there is a scan to export.
+    expect(harness.get('results-toolbar').hidden).toBe(true);
+
+    harness.get('scan-form').dispatch('submit');
+    await until(() => harness.get('layout').hidden === false, 60_000);
+
+    const lists = harness.get('detail').find('dl');
+    expect(lists.length).toBeGreaterThan(0);
+
+    const first = lists[0]!;
+    expect(first.find('dt').map((node) => node.textContent)).toContain('rule');
+    expect(first.find('dd').length).toBe(first.find('dt').length);
+    // A nested `[dt, dd]` pair used to be stringified into the list.
+    expect(first.children.some((child) => child.tagName === '#text')).toBe(false);
+  });
+
+  it('reveals the export buttons once a scan finished', () => {
+    expect(harness.get('results-toolbar').hidden).toBe(false);
+    expect(harness.get('download').disabled).toBe(false);
+    expect(harness.get('download-sarif').disabled).toBe(false);
+    expect(harness.get('copy-markdown').disabled).toBe(false);
   });
 });
