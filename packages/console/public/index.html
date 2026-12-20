@@ -21,7 +21,20 @@
           <label for="root-dir">Repository</label>
           <div class="field-row">
             <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
-            <button type="button" id="browse-button">Browse&hellip;</button>
+            <button type="button" id="pick-folder" title="Open the system dialog and choose a folder">
+              Choose folder&hellip;
+            </button>
+            <button
+              type="button"
+              class="ghost"
+              id="pick-file"
+              title="Open the system dialog and choose a file; the folder containing it is used"
+            >
+              Choose file&hellip;
+            </button>
+            <button type="button" class="ghost" id="browse-button" title="Browse folders inside this page">
+              List&hellip;
+            </button>
           </div>
         </div>
         <label class="field narrow">

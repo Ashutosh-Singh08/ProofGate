@@ -3,7 +3,14 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
-import { startConsole, type StartedConsole } from '../src/server';
+import {
+  buildWindowsPickScript,
+  PickerUnsupportedError,
+  startConsole,
+  type PickRequest,
+  type PickResult,
+  type StartedConsole,
+} from '../src/server';
 
 const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
 
@@ -242,6 +249,135 @@ describe('console server', () => {
       const script = await (await fetch(`${started.url}/app.js`)).text();
       expect(script).toContain('/api/browse?path=');
     });
+  });
+
+  describe('POST /api/pick', () => {
+    let pickerStarted: StartedConsole;
+    let seen: PickRequest[] = [];
+    let behaviour: (request: PickRequest, signal: AbortSignal) => Promise<PickResult>;
+
+    beforeAll(async () => {
+      seen = [];
+      behaviour = async () => ({ path: '/chosen', folder: '/chosen', cancelled: false });
+      pickerStarted = await startConsole({
+        port: 0,
+        defaultRoot: fixture,
+        fixtures: [fixture],
+        pick: async (request, signal) => {
+          seen.push(request);
+          return behaviour(request, signal);
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await pickerStarted.close();
+    });
+
+    async function pick(payload: unknown, init: RequestInit = {}): Promise<{ status: number; body: any }> {
+      const response = await fetch(`${pickerStarted.url}/api/pick`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+        body: JSON.stringify(payload),
+        ...init,
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    it('forwards the kind and start path and returns the chosen folder', async () => {
+      seen = [];
+      behaviour = async () => ({ path: '/chosen', folder: '/chosen', cancelled: false });
+
+      const { status, body } = await pick({ kind: 'folder', start: fixture });
+      expect(status).toBe(200);
+      expect(body).toEqual({ path: '/chosen', folder: '/chosen', cancelled: false });
+      expect(seen).toEqual([{ kind: 'folder', start: fixture }]);
+    });
+
+    it('defaults to a folder pick when the kind is missing or unknown', async () => {
+      seen = [];
+      await pick({});
+      await pick({ kind: 'device' });
+      expect(seen.map((request) => request.kind)).toEqual(['folder', 'folder']);
+      expect(seen[0]!.start).toBeUndefined();
+    });
+
+    it('reports a cancelled dialog without inventing a path', async () => {
+      behaviour = async () => ({ path: null, folder: null, cancelled: true });
+      const { status, body } = await pick({ kind: 'file' });
+      expect(status).toBe(200);
+      expect(body).toEqual({ path: null, folder: null, cancelled: true });
+    });
+
+    it('answers 500 when the dialog fails and 501 when no dialog exists', async () => {
+      behaviour = async () => {
+        throw new Error('picker exploded');
+      };
+      const failed = await pick({ kind: 'folder' });
+      expect(failed.status).toBe(500);
+      expect(failed.body.error).toBe('picker exploded');
+
+      behaviour = async () => {
+        throw new PickerUnsupportedError('no picker on this platform');
+      };
+      const unsupported = await pick({ kind: 'folder' });
+      expect(unsupported.status).toBe(501);
+      expect(unsupported.body.error).toContain('no picker');
+    });
+
+    it('refuses a second dialog while one is open', async () => {
+      let release: (result: PickResult) => void = () => undefined;
+      behaviour = () =>
+        new Promise<PickResult>((resolve) => {
+          release = resolve;
+        });
+
+      const first = pick({ kind: 'folder' });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const second = await pick({ kind: 'folder' });
+      expect(second.status).toBe(409);
+      expect(second.body.error).toContain('already open');
+
+      release({ path: '/one', folder: '/one', cancelled: false });
+      expect((await first).status).toBe(200);
+
+      // The slot is free again.
+      behaviour = async () => ({ path: '/two', folder: '/two', cancelled: false });
+      expect((await pick({ kind: 'folder' })).status).toBe(200);
+    });
+
+    it("refuses a foreign origin and allows the console's own", async () => {
+      behaviour = async () => ({ path: '/chosen', folder: '/chosen', cancelled: false });
+
+      const foreign = await pick({ kind: 'folder' }, { headers: { origin: 'http://evil.example' } });
+      expect(foreign.status).toBe(403);
+
+      const own = await pick({ kind: 'folder' }, { headers: { origin: pickerStarted.url } });
+      expect(own.status).toBe(200);
+    });
+
+    it('refuses a method other than POST', async () => {
+      const response = await fetch(`${pickerStarted.url}/api/pick`);
+      expect(response.status).toBe(405);
+    });
+  });
+
+  it('builds a Windows dialog script that cannot be broken out of', () => {
+    const backslash = String.fromCharCode(92);
+    const start = ['C:', 'Users', "o'brien", 'repo'].join(backslash);
+    const folder = buildWindowsPickScript('folder', start);
+    const file = buildWindowsPickScript('file', start);
+
+    expect(folder).toContain('FolderBrowserDialog');
+    expect(file).toContain('OpenFileDialog');
+    // The path never appears literally in the script: it is base64.
+    expect(folder).not.toContain(start);
+    expect(folder).toContain(Buffer.from('folder', 'utf8').toString('base64'));
+    expect(file).toContain(Buffer.from('file', 'utf8').toString('base64'));
+    expect(folder).toContain(Buffer.from(start, 'utf8').toString('base64'));
+    expect(folder).toContain('PROOFGATE_PICKED:');
+    expect(folder).toContain('PROOFGATE_CANCELLED');
   });
 
   it('rejects unsupported methods', async () => {

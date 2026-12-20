@@ -584,6 +584,51 @@
     setStatus(`folder set to ${browse.path} — press Scan`, false);
   }
 
+  /* ------------------------------------------------------- native picker */
+
+  let picking = false;
+
+  /** Opens the operating system's own dialog and takes the folder it returns. */
+  async function pickNative(kind) {
+    if (picking) return;
+    picking = true;
+    const folderButton = document.getElementById('pick-folder');
+    const fileButton = document.getElementById('pick-file');
+    folderButton.disabled = true;
+    fileButton.disabled = true;
+    setStatus(kind === 'file' ? 'opening the file dialog…' : 'opening the folder dialog…', false);
+
+    try {
+      const start = document.getElementById('root-dir').value.trim();
+      const response = await fetch('/api/pick', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind, start: start || undefined }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `picker failed (${response.status})`);
+
+      if (body.cancelled || !body.folder) {
+        setStatus('nothing chosen — repository unchanged', false);
+        return;
+      }
+
+      document.getElementById('root-dir').value = body.folder;
+      setStatus(
+        kind === 'file'
+          ? `picked ${body.path} — scanning the folder that contains it`
+          : `folder set to ${body.folder} — press Scan`,
+        false,
+      );
+    } catch (error) {
+      setStatus(`picker failed: ${error.message}`, true);
+    } finally {
+      picking = false;
+      folderButton.disabled = false;
+      fileButton.disabled = false;
+    }
+  }
+
   async function handleScan(event) {
     event.preventDefault();
     const button = document.getElementById('scan-button');
@@ -627,6 +672,12 @@
     document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);
 
     document.getElementById('browse-button').addEventListener('click', openBrowser);
+    document.getElementById('pick-folder').addEventListener('click', () => {
+      void pickNative('folder');
+    });
+    document.getElementById('pick-file').addEventListener('click', () => {
+      void pickNative('file');
+    });
     document.getElementById('browse-close').addEventListener('click', closeBrowser);
     document.getElementById('browse-cancel').addEventListener('click', closeBrowser);
     document.getElementById('browse-select').addEventListener('click', useCurrentFolder);

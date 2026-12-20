@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -11,7 +12,35 @@ export interface ConsoleOptions {
   fixtures?: string[];
   /** Directory containing the static assets (defaults to `<package>/public`). */
   publicDir?: string;
+  /** Native dialog implementation; defaults to the operating system's own picker. */
+  pick?: Picker;
 }
+
+export type PickKind = 'folder' | 'file';
+
+export interface PickRequest {
+  kind: PickKind;
+  /** Folder (or file) the dialog should start in. */
+  start?: string;
+}
+
+export interface PickResult {
+  /** Absolute path that was chosen, or `null` when the dialog was cancelled. */
+  path: string | null;
+  /** Directory to scan: the folder itself, or the folder containing a chosen file. */
+  folder: string | null;
+  cancelled: boolean;
+}
+
+export type Picker = (request: PickRequest, signal: AbortSignal) => Promise<PickResult>;
+
+/** A dialog nobody answers must not leak a process forever. */
+const PICK_TIMEOUT_MS = 10 * 60_000;
+const PICK_MARKER = 'PROOFGATE_PICKED:';
+const CANCEL_MARKER = 'PROOFGATE_CANCELLED';
+
+/** Raised when this platform has no picker we know how to drive. */
+export class PickerUnsupportedError extends Error {}
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -109,6 +138,175 @@ export function listDirectories(target: string): BrowseResponse {
   };
 }
 
+/**
+ * Windows PowerShell dialog.
+ *
+ * The kind and the start path are base64-encoded rather than interpolated, so
+ * no path can break out of the script. The dialog is owned by an invisible
+ * top-most form, so it appears above the browser instead of behind it.
+ */
+export function buildWindowsPickScript(kind: PickKind, start: string): string {
+  const encode = (value: string): string => Buffer.from(value, 'utf8').toString('base64');
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -AssemblyName System.Windows.Forms',
+    'Add-Type -AssemblyName System.Drawing',
+    `$kind = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encode(kind)}'))`,
+    `$start = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encode(start)}'))`,
+    '',
+    '$owner = New-Object System.Windows.Forms.Form',
+    '$owner.TopMost = $true',
+    '$owner.ShowInTaskbar = $false',
+    '$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None',
+    '$owner.Size = New-Object System.Drawing.Size(1, 1)',
+    '$owner.Opacity = 0',
+    '$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual',
+    '$owner.Location = New-Object System.Drawing.Point(-2000, -2000)',
+    '',
+    "if ($kind -eq 'folder') {",
+    '  $dialog = New-Object System.Windows.Forms.FolderBrowserDialog',
+    '  $dialog.ShowNewFolderButton = $true',
+    "  if ($start -ne '' -and (Test-Path -LiteralPath $start -PathType Container)) { $dialog.SelectedPath = $start }",
+    '} else {',
+    '  $dialog = New-Object System.Windows.Forms.OpenFileDialog',
+    '  $dialog.CheckFileExists = $true',
+    '  $dialog.Multiselect = $false',
+    "  if ($start -ne '' -and (Test-Path -LiteralPath $start)) {",
+    '    if (Test-Path -LiteralPath $start -PathType Container) {',
+    '      $dialog.InitialDirectory = $start',
+    '    } else {',
+    '      $dialog.InitialDirectory = [System.IO.Path]::GetDirectoryName($start)',
+    '      $dialog.FileName = [System.IO.Path]::GetFileName($start)',
+    '    }',
+    '  }',
+    '}',
+    '',
+    '$owner.Show()',
+    '$result = $dialog.ShowDialog($owner)',
+    "if ($kind -eq 'folder') { $picked = $dialog.SelectedPath } else { $picked = $dialog.FileName }",
+    "if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $picked) {",
+    `  [Console]::Out.Write('${PICK_MARKER}' + $picked)`,
+    '} else {',
+    `  [Console]::Out.Write('${CANCEL_MARKER}')`,
+    '}',
+    '$owner.Dispose()',
+    '',
+  ].join('\n');
+}
+
+interface ProcessResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function runProcess(command: string, args: string[], signal: AbortSignal): Promise<ProcessResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const settleResolve = (result: ProcessResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      resolve(result);
+    };
+    const settleReject = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+    };
+
+    const timer = setTimeout(() => {
+      child.kill();
+      settleReject(new Error('the picker was left open for too long and was closed'));
+    }, PICK_TIMEOUT_MS);
+
+    const onAbort = (): void => {
+      child.kill();
+    };
+    signal.addEventListener('abort', onAbort);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (error: Error) => settleReject(error));
+    child.on('close', (code) => settleResolve({ code, stdout, stderr }));
+  });
+}
+
+async function windowsPicker(request: PickRequest, signal: AbortSignal): Promise<PickResult> {
+  const script = buildWindowsPickScript(request.kind, request.start ?? '');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  const shell = process.env.PROOFGATE_POWERSHELL ?? 'powershell.exe';
+
+  const { code, stdout, stderr } = await runProcess(
+    shell,
+    ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+    signal,
+  );
+
+  const out = stdout.trim();
+  if (out.startsWith(PICK_MARKER)) {
+    const picked = out.slice(PICK_MARKER.length).trim();
+    return { path: picked, folder: request.kind === 'file' ? path.dirname(picked) : picked, cancelled: false };
+  }
+  if (out.startsWith(CANCEL_MARKER) || (code === 0 && out.length === 0)) {
+    return { path: null, folder: null, cancelled: true };
+  }
+  throw new Error(stderr.trim() || out || `picker exited with code ${code}`);
+}
+
+async function posixPicker(request: PickRequest, signal: AbortSignal): Promise<PickResult> {
+  const darwin = process.platform === 'darwin';
+  const command = darwin ? 'osascript' : 'zenity';
+  const args = darwin
+    ? ['-e', request.kind === 'folder' ? 'POSIX path of (choose folder)' : 'POSIX path of (choose file)']
+    : request.kind === 'folder'
+      ? ['--file-selection', '--directory']
+      : ['--file-selection'];
+
+  let result: ProcessResult;
+  try {
+    result = await runProcess(command, args, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new PickerUnsupportedError(
+        `${command} is not available, so no native dialog can be opened on this machine`,
+      );
+    }
+    throw error;
+  }
+
+  const out = result.stdout.trim();
+  if (result.code === 0 && out.length > 0) {
+    const picked = path.resolve(out);
+    return { path: picked, folder: request.kind === 'file' ? path.dirname(picked) : picked, cancelled: false };
+  }
+  if (result.code === 1) {
+    // Both osascript and zenity exit 1 when the user cancels.
+    return { path: null, folder: null, cancelled: true };
+  }
+  throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);
+}
+
+/** The operating system's own file/folder dialog, driven from the local server. */
+export function createPlatformPicker(): Picker {
+  return (request, signal) => {
+    if (process.platform === 'win32') return windowsPicker(request, signal);
+    if (process.platform === 'darwin' || process.platform === 'linux') return posixPicker(request, signal);
+    return Promise.reject(new PickerUnsupportedError(`no picker is implemented for ${process.platform}`));
+  };
+}
+
 export interface ScanRequest {
   rootDir: string;
   mode?: ScanMode;
@@ -129,6 +327,8 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
   const defaultRoot = options.defaultRoot ?? process.cwd();
   const fixtures = options.fixtures ?? [];
   const publicDir = options.publicDir ?? path.resolve(__dirname, '..', 'public');
+  const pick = options.pick ?? createPlatformPicker();
+  let pickerBusy = false;
 
   return http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
@@ -173,6 +373,60 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
         // Permission denied and friends: say so instead of pretending it is empty.
         sendJson(response, 403, { error: `cannot read directory: ${absolute}` });
       }
+      return;
+    }
+
+    if (route === '/api/pick') {
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: 'method not allowed' });
+        return;
+      }
+
+      // Only the console's own page may pop a dialog on the user's desktop.
+      const origin = request.headers.origin;
+      const host = request.headers.host;
+      if (origin && host) {
+        let originHost: string;
+        try {
+          originHost = new URL(origin).host;
+        } catch {
+          sendJson(response, 403, { error: 'cross-origin picker requests are refused' });
+          return;
+        }
+        if (originHost !== host) {
+          sendJson(response, 403, { error: 'cross-origin picker requests are refused' });
+          return;
+        }
+      }
+
+      if (pickerBusy) {
+        sendJson(response, 409, { error: 'a picker is already open' });
+        return;
+      }
+      pickerBusy = true;
+
+      void (async (): Promise<void> => {
+        const controller = new AbortController();
+        response.on('close', () => {
+          if (!response.writableEnded) controller.abort();
+        });
+
+        try {
+          const raw = await readBody(request);
+          const body = (raw ? JSON.parse(raw) : {}) as { kind?: string; start?: string };
+          const kind: PickKind = body.kind === 'file' ? 'file' : 'folder';
+          const start = typeof body.start === 'string' && body.start.length > 0 ? body.start : undefined;
+          const result = await pick({ kind, start }, controller.signal);
+          sendJson(response, 200, result);
+        } catch (error) {
+          if (controller.signal.aborted || response.writableEnded) return;
+          const message = (error as Error).message;
+          const status = error instanceof PickerUnsupportedError ? 501 : 500;
+          sendJson(response, status, { error: message });
+        } finally {
+          pickerBusy = false;
+        }
+      })();
       return;
     }
 

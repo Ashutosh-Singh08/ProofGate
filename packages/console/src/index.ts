@@ -6,5 +6,22 @@
  * context budget can be inspected interactively while the engine is built.
  */
 
-export { createConsoleServer, listDirectories, startConsole } from './server';
-export type { BrowseEntry, BrowseResponse, ConsoleOptions, ScanRequest, StartedConsole } from './server';
+export {
+  buildWindowsPickScript,
+  createConsoleServer,
+  createPlatformPicker,
+  listDirectories,
+  PickerUnsupportedError,
+  startConsole,
+} from './server';
+export type {
+  BrowseEntry,
+  BrowseResponse,
+  ConsoleOptions,
+  PickKind,
+  PickRequest,
+  PickResult,
+  Picker,
+  ScanRequest,
+  StartedConsole,
+} from './server';

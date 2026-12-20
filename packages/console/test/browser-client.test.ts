@@ -2,16 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startConsole, type StartedConsole } from '../src/server';
+import { startConsole, type PickRequest, type PickResult, type StartedConsole } from '../src/server';
 
 /**
  * Smoke test for `public/app.js`.
  *
  * There is no headless browser in this environment, so this runs the real
  * client inside a `vm` context with a deliberately tiny DOM stub and a `fetch`
- * bound to a real console server. It covers the folder-browser flow that a
- * click-through would cover — open, navigate, go up, select — and nothing
- * about layout, CSS or painting.
+ * bound to a real console server. It covers the flows a click-through would
+ * cover — the in-page folder list and the native dialog buttons — and nothing
+ * about layout, CSS or painting. The native dialog itself is injected as a
+ * stub picker, so this proves the request/response wiring, not that Windows
+ * draws a window.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -100,7 +102,6 @@ class FakeNode {
 interface Harness {
   document: any;
   get(id: string): FakeNode;
-  window: any;
 }
 
 function buildDocument(ids: string[]): { document: any; registry: Map<string, FakeNode> } {
@@ -138,6 +139,44 @@ function buildDocument(ids: string[]): { document: any; registry: Map<string, Fa
   return { document, registry };
 }
 
+/** Runs the real client against `baseUrl` and hands back the mounted stub DOM. */
+function mount(baseUrl: string): Harness {
+  const publicDir = path.resolve(__dirname, '..', 'public');
+  const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  const script = fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8');
+
+  const ids = new Set<string>();
+  for (const match of html.matchAll(/id="([^"]+)"/gu)) ids.add(match[1]!);
+  for (const match of script.matchAll(/getElementById\('([^']+)'\)/gu)) ids.add(match[1]!);
+
+  const { document, registry } = buildDocument([...ids]);
+
+  const context: Record<string, unknown> = {
+    document,
+    Node: FakeNode,
+    console,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    URL,
+    navigator: {},
+    fetch: (input: string, init?: RequestInit) =>
+      fetch(input.startsWith('http') ? input : new URL(input, baseUrl).toString(), init),
+  };
+  context.window = context;
+
+  vm.runInNewContext(script, context, { filename: 'app.js' });
+
+  return {
+    document,
+    get: (id: string) => {
+      const node = registry.get(id);
+      if (!node) throw new Error(`missing element #${id}`);
+      return node;
+    },
+  };
+}
+
 async function until(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -147,7 +186,7 @@ async function until(condition: () => boolean, timeoutMs = 5_000): Promise<void>
   throw new Error('condition never became true');
 }
 
-describe('console client (folder browser)', () => {
+describe('console client (in-page folder list)', () => {
   let started: StartedConsole;
   let tree: string;
   let harness: Harness;
@@ -159,43 +198,7 @@ describe('console client (folder browser)', () => {
     fs.writeFileSync(path.join(tree, 'readme.md'), '# not a folder');
 
     started = await startConsole({ port: 0, defaultRoot: tree, fixtures: [tree] });
-
-    const publicDir = path.resolve(__dirname, '..', 'public');
-    const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
-    const script = fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8');
-
-    const ids = new Set<string>();
-    for (const match of html.matchAll(/id="([^"]+)"/gu)) ids.add(match[1]!);
-    for (const match of script.matchAll(/getElementById\('([^']+)'\)/gu)) ids.add(match[1]!);
-
-    const { document, registry } = buildDocument([...ids]);
-    const base = started.url;
-
-    const context: Record<string, unknown> = {
-      document,
-      Node: FakeNode,
-      console,
-      setTimeout,
-      clearTimeout,
-      queueMicrotask,
-      URL,
-      navigator: {},
-      fetch: (input: string, init?: RequestInit) =>
-        fetch(input.startsWith('http') ? input : new URL(input, base).toString(), init),
-    };
-    context.window = context;
-
-    vm.runInNewContext(script, context, { filename: 'app.js' });
-
-    harness = {
-      document,
-      get: (id: string) => {
-        const node = registry.get(id);
-        if (!node) throw new Error(`missing element #${id}`);
-        return node;
-      },
-      window: context,
-    };
+    harness = mount(started.url);
 
     // `init()` loads /api/meta before the UI can be used.
     await until(() => harness.get('root-dir').value.length > 0);
@@ -277,5 +280,112 @@ describe('console client (folder browser)', () => {
     expect(harness.get('browse-modal').hidden).toBe(true);
 
     expect(harness.get('root-dir').value).toBe(before);
+  });
+});
+
+describe('console client (native dialog buttons)', () => {
+  let started: StartedConsole;
+  let tree: string;
+  let harness: Harness;
+  let seen: PickRequest[] = [];
+  let behaviour: (request: PickRequest, signal: AbortSignal) => Promise<PickResult>;
+
+  beforeAll(async () => {
+    tree = fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'proofgate-native-'));
+    fs.mkdirSync(path.join(tree, 'alpha'));
+    fs.writeFileSync(path.join(tree, 'alpha', 'app.js'), '// file');
+
+    seen = [];
+    behaviour = async () => ({ path: tree, folder: tree, cancelled: false });
+
+    started = await startConsole({
+      port: 0,
+      defaultRoot: tree,
+      fixtures: [tree],
+      pick: async (request, signal) => {
+        seen.push(request);
+        return behaviour(request, signal);
+      },
+    });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+    fs.rmSync(tree, { recursive: true, force: true });
+  });
+
+  it('asks for a folder at the current path and takes the answer', async () => {
+    seen = [];
+    const chosen = path.join(tree, 'alpha');
+    behaviour = async () => ({ path: chosen, folder: chosen, cancelled: false });
+
+    harness.get('pick-folder').dispatch('click');
+    await until(() => harness.get('root-dir').value === chosen);
+
+    expect(seen).toEqual([{ kind: 'folder', start: tree }]);
+    expect(harness.get('status').textContent).toContain('press Scan');
+    expect(harness.get('pick-folder').disabled).toBe(false);
+    expect(harness.get('pick-file').disabled).toBe(false);
+  });
+
+  it('asks for a file and scans the folder that contains it', async () => {
+    seen = [];
+    const file = path.join(tree, 'alpha', 'app.js');
+    behaviour = async () => ({ path: file, folder: path.dirname(file), cancelled: false });
+
+    harness.get('pick-file').dispatch('click');
+    await until(() => seen.length > 0 && harness.get('root-dir').value === path.dirname(file));
+
+    expect(seen[0]!.kind).toBe('file');
+    expect(harness.get('status').textContent).toContain('picked');
+    expect(harness.get('status').textContent).toContain(file);
+  });
+
+  it('leaves the repository untouched when the dialog is cancelled', async () => {
+    const before = harness.get('root-dir').value;
+    behaviour = async () => ({ path: null, folder: null, cancelled: true });
+
+    harness.get('pick-folder').dispatch('click');
+    await until(() => harness.get('status').textContent.includes('nothing chosen'));
+
+    expect(harness.get('root-dir').value).toBe(before);
+  });
+
+  it('shows a failing dialog and re-enables the buttons', async () => {
+    const before = harness.get('root-dir').value;
+    behaviour = async () => {
+      throw new Error('dialog exploded');
+    };
+
+    harness.get('pick-folder').dispatch('click');
+    await until(() => harness.get('status').className.includes('error'));
+
+    expect(harness.get('status').textContent).toContain('picker failed: dialog exploded');
+    expect(harness.get('root-dir').value).toBe(before);
+    expect(harness.get('pick-folder').disabled).toBe(false);
+  });
+
+  it('disables both buttons while a dialog is open and ignores a second click', async () => {
+    seen = [];
+    let release: (result: PickResult) => void = () => undefined;
+    behaviour = () =>
+      new Promise<PickResult>((resolve) => {
+        release = resolve;
+      });
+
+    harness.get('pick-folder').dispatch('click');
+    await until(() => harness.get('pick-folder').disabled === true && seen.length === 1);
+    expect(harness.get('pick-file').disabled).toBe(true);
+
+    // A second click while the first dialog is open must not reach the server.
+    harness.get('pick-file').dispatch('click');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen).toHaveLength(1);
+
+    release({ path: tree, folder: tree, cancelled: false });
+    await until(() => harness.get('pick-folder').disabled === false);
+    expect(harness.get('root-dir').value).toBe(tree);
   });
 });

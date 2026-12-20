@@ -308,18 +308,24 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   and the context budget (which files were analysed and why).
 - `POST /api/scan` runs `analyze()`; `POST /api/report` re-runs the scan and returns SARIF 2.1.0 or
   the idempotent PR-comment Markdown (the UI offers "Download SARIF" and "Copy PR comment").
-- `GET /api/browse?path=<dir>` lists the **sub-directories** of a folder (files are not listed,
-  nothing is read), so the Repository field no longer needs a hand-pasted path: the **Browse…**
-  button opens a dialog that navigates the filesystem — click a folder to enter it, `↑ Up`, a
-  path box with `Go`/Enter, `Use this folder` to put the choice into the field, `Esc`/Cancel to
-  leave it untouched. It starts at the current Repository value, reaches anywhere this machine can
-  read (the console is localhost-only and already scans any directory), and caps a listing at 500
-  entries with `truncated` reported. A path that is a file answers `400`, a missing one `404`, an
-  unreadable one `403` — the error is shown in the dialog and the typed path is kept for editing.
-- 24 tests: 18 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
-  Markdown, bad input, method rejection, and the browse endpoint) plus 6 client tests that run the
-  real `public/app.js` in a `vm` with a minimal DOM stub against a real server (open, navigate, up,
-  typed path, bad path, select, Esc/Cancel).
+- **Native dialog:** `Choose folder…` and `Choose file…` open the operating system's own dialog from
+  the local server (`POST /api/pick`) and take the answer — a browser cannot learn a real path from
+  `<input type="file">`, so the dialog is driven server-side. Windows uses a PowerShell
+  `FolderBrowserDialog` / `OpenFileDialog` (kind and start path are base64-encoded into the script,
+  never interpolated), owned by an invisible top-most form so it opens above the browser; macOS uses
+  `osascript`, Linux `zenity`. Choosing a file fills the Repository field with the folder that
+  contains it, because the engine scans directories. One dialog at a time (`409` otherwise), foreign
+  `Origin` refused (`403`), the child process is killed when the browser goes away, and a dialog left
+  open for 10 minutes is closed.
+- **In-page list:** `List…` still opens the folder browser inside the page — `GET /api/browse?path=`
+  lists sub-directories only (parent path, 500-entry cap with `truncated`; `400` for a file, `404`
+  missing, `403` unreadable), with click-to-enter, `↑ Up`, a path box (`Go`/Enter), `Use this
+  folder`, and `Esc`/Cancel.
+- **37 tests:** 26 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+  Markdown, bad input, method rejection, the browse endpoint, and the picker's request handling,
+  cancellation, failures, 409/403/405 and the script builder) plus 11 client tests that run the real
+  `public/app.js` in a `vm` with a minimal DOM stub against a real server (list open/navigate/up/typed
+  path/bad path/select/Esc, and the native buttons: folder, file, cancel, failure, one-at-a-time).
 
 ```bash
 pnpm build
@@ -327,9 +333,14 @@ node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
 ```
 
 Known limits: scanning is synchronous (a slow repository blocks the request), and the
-console has no authentication — it must stay on localhost. The folder browser was verified
-through the endpoint and the vm-based client test; it has **not** been clicked in a real
-browser here, so layout, focus order and scroll behaviour are unverified. The Next.js + React Flow
+console has no authentication — it must stay on localhost (`/api/pick` additionally refuses a
+foreign `Origin`, but any local page with the right origin can open a dialog). The folder browser
+was verified through the endpoint and the vm-based client test; it has **not** been clicked in a
+real browser here, so layout, focus order and scroll behaviour are unverified. The native dialog
+was verified end to end on Windows only: a `POST /api/pick` request stayed pending for 12 s
+(the dialog was up and waiting) and no `powershell.exe` was left behind after the client hung up —
+but nobody picked a path, so the chosen-path round trip and the "above the browser" placement are
+unverified, as are the macOS and Linux paths entirely. The Next.js + React Flow
 dashboard from the PRD remains milestone 8.
 
 ## Milestone 10 — benchmarks at scale, adversarial evaluation, load test ✅
@@ -620,7 +631,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 24 |
+| console | `pnpm --filter @proofgate/console run test` | 37 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built
