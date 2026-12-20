@@ -433,6 +433,271 @@
     return table;
   }
 
+  /* ------------------------------------------------- plain-language summary */
+
+  /**
+   * Plain words for each rule. The wording is fixed text, never generated, so the
+   * summary cannot invent a finding, drop one, or change any severity.
+   */
+  const PLAIN_BY_RULE = {
+    sqli: {
+      what: 'Something a visitor types is put straight into a database command.',
+      risk: 'A stranger could read, change or delete data they were never meant to touch.',
+    },
+    nosqli: {
+      what: 'Something a visitor types is put straight into a database search.',
+      risk: 'A stranger could trick the database into returning or changing records they should not see.',
+    },
+    auth: {
+      what: 'A page that changes data or shows private data can be used without logging in.',
+      risk: 'Anyone who knows the address can use it, including a stranger.',
+    },
+    'cmd-exec': {
+      what: 'Something a visitor types is handed to a program that runs on the server.',
+      risk: 'A stranger could run their own commands on your server.',
+    },
+    ssrf: {
+      what: 'The server fetches an address chosen by the visitor instead of one you chose.',
+      risk: 'A stranger could use your server to reach systems that are not supposed to be visible from the internet.',
+    },
+    'path-traversal': {
+      what: 'A visitor can ask for a file by name, and the app does not check that the name stays inside the folder it is meant to use.',
+      risk: 'A stranger could read files outside that folder, such as settings or other people’s data.',
+    },
+    redirect: {
+      what: 'A visitor can choose where the app sends people next.',
+      risk: 'A link on your site could quietly take people to a fake site that looks like yours.',
+    },
+    idor: {
+      what: 'A record is looked up by the number in the address, and nobody checks that it belongs to the person asking.',
+      risk: 'A logged-in user could look at or change other people’s records just by changing the number.',
+    },
+    secrets: {
+      what: 'A password or key is written directly into the program code.',
+      risk: 'Anyone who can read the code has the key, and it stays in the history of the code for ever.',
+    },
+  };
+
+  const PLAIN_BY_CWE = {
+    'CWE-942': {
+      what: 'The app tells web browsers that any other website may read its data.',
+      risk: 'A page on another site could read data from your app inside a visitor’s browser.',
+    },
+    'CWE-295': {
+      what: 'The app has switched off the check that proves a server is really the one it claims to be.',
+      risk: 'Someone on the network could read or change the connection without being noticed.',
+    },
+    'CWE-614': {
+      what: 'The cookie that keeps a user logged in is not marked as private.',
+      risk: 'It could be read by other scripts, or sent over a connection that is not encrypted.',
+    },
+    'CWE-250': {
+      what: 'The container runs as the all-powerful administrator account.',
+      risk: 'If someone gets in, they get the whole machine instead of a small part of it.',
+    },
+    'CWE-1188': {
+      what: 'The container image is not pinned to one exact version.',
+      risk: 'A future update could change what gets installed without you choosing it.',
+    },
+  };
+
+  const PLAIN_SEVERITY = {
+    CRITICAL: 'Critical — fix before this goes live',
+    HIGH: 'High — fix soon',
+    MEDIUM: 'Medium — should be fixed',
+    LOW: 'Low — worth knowing',
+    INFO: 'For information',
+  };
+  const PLAIN_SEVERITY_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
+  const PLAIN_WORDS = { CRITICAL: 'critical', HIGH: 'high', MEDIUM: 'medium', LOW: 'low', INFO: 'informational' };
+  const PLAIN_MAX_ITEMS = 200;
+
+  function plainFor(finding) {
+    return (
+      PLAIN_BY_RULE[finding.ruleId] ??
+      PLAIN_BY_CWE[finding.cwe] ?? {
+        what: `A problem was found here: ${finding.title}.`,
+        risk: 'Someone could use this to make the app behave in a way you did not intend.',
+      }
+    );
+  }
+
+  function plainVerdict(result) {
+    const blocked = result.counts.block;
+    const warned = result.counts.warn;
+    if (result.gateStatus === 'BLOCK') {
+      return {
+        headline: 'Do not ship this yet',
+        detail: `${blocked} problem${blocked === 1 ? ' is' : 's are'} serious enough to stop a release. Fix them, then scan again.`,
+      };
+    }
+    if (result.gateStatus === 'WARN') {
+      return {
+        headline: 'Safe to ship, but it needs attention',
+        detail: `Nothing here stops a release, but ${warned} problem${warned === 1 ? '' : 's'} should be fixed soon.`,
+      };
+    }
+    if (result.gateStatus === 'ERROR') {
+      return { headline: 'The scan could not finish', detail: result.gateReason || 'The engine reported an error.' };
+    }
+    return { headline: 'No blocking problems found', detail: 'Nothing in this scan stops a release.' };
+  }
+
+  function comparePlain(left, right) {
+    const bySeverity = PLAIN_SEVERITY_ORDER.indexOf(left.severity) - PLAIN_SEVERITY_ORDER.indexOf(right.severity);
+    if (bySeverity !== 0) return bySeverity;
+    if (left.filePath !== right.filePath) return left.filePath < right.filePath ? -1 : 1;
+    return left.startLine - right.startLine;
+  }
+
+  function plainItem(finding) {
+    const plain = plainFor(finding);
+    const rows = [
+      el('div', { class: 'plain-row' }, [
+        el('span', { class: 'plain-key', text: 'Where' }),
+        el('span', { class: 'plain-value mono', text: `${finding.filePath}, line ${finding.startLine}` }),
+      ]),
+      el('div', { class: 'plain-row' }, [
+        el('span', { class: 'plain-key', text: 'Why it matters' }),
+        el('span', { class: 'plain-value', text: plain.risk }),
+      ]),
+      el('div', { class: 'plain-row' }, [
+        el('span', { class: 'plain-key', text: 'What to do' }),
+        el('span', { class: 'plain-value', text: `Ask a developer to: ${finding.remediation}` }),
+      ]),
+    ];
+
+    if (finding.status === 'needs_human_review') {
+      rows.push(
+        el('p', { class: 'plain-note', text: 'The tool could not be sure about this one, so a person should check it.' }),
+      );
+    }
+    if (finding.gateAction === 'PASS') {
+      rows.push(
+        el('p', {
+          class: 'plain-note',
+          text: finding.decisionId
+            ? `This one was already reviewed and accepted (decision ${finding.decisionId}).`
+            : 'This one neither blocks a release nor raises a warning.',
+        }),
+      );
+    }
+
+    rows.push(
+      el('div', {
+        class: 'plain-tech',
+        text: `For the developer: ${finding.title} · ${finding.cwe} · CVSS ${finding.cvssScore} · ${finding.gateAction}`,
+      }),
+    );
+
+    return el('article', { class: `plain-item ${finding.severity}` }, [el('div', { class: 'plain-what', text: plain.what }), ...rows]);
+  }
+
+  function plainFiles(findings) {
+    const byFile = new Map();
+    for (const finding of findings) {
+      const entry = byFile.get(finding.filePath) ?? { count: 0, worst: finding.severity };
+      entry.count += 1;
+      if (PLAIN_SEVERITY_ORDER.indexOf(finding.severity) < PLAIN_SEVERITY_ORDER.indexOf(entry.worst)) {
+        entry.worst = finding.severity;
+      }
+      byFile.set(finding.filePath, entry);
+    }
+
+    const list = el('ul', { class: 'plain-files' });
+    const entries = [...byFile.entries()].sort((left, right) => right[1].count - left[1].count || (left[0] < right[0] ? -1 : 1));
+    for (const [file, entry] of entries) {
+      list.append(
+        el('li', {
+          text: `${file} — ${entry.count} problem${entry.count === 1 ? '' : 's'} (worst: ${PLAIN_WORDS[entry.worst] ?? entry.worst})`,
+        }),
+      );
+    }
+    return list;
+  }
+
+  function renderPlainSummary() {
+    const body = document.getElementById('plain-body');
+    clear(body);
+    const result = state.result;
+    if (!result) return;
+
+    const findings = [...result.findings].sort(comparePlain);
+    const verdict = plainVerdict(result);
+
+    body.append(
+      el('div', { class: `plain-verdict ${result.gateStatus}` }, [
+        el('div', { class: 'plain-verdict-headline', text: verdict.headline }),
+        el('div', { class: 'plain-verdict-detail', text: verdict.detail }),
+      ]),
+    );
+
+    const breakdown = PLAIN_SEVERITY_ORDER.map((severity) => ({
+      severity,
+      count: findings.filter((finding) => finding.severity === severity).length,
+    }))
+      .filter((item) => item.count > 0)
+      .map((item) => `${item.count} ${PLAIN_WORDS[item.severity] ?? item.severity.toLowerCase()}`)
+      .join(', ');
+
+    body.append(
+      el('p', {
+        class: 'plain-intro',
+        text:
+          findings.length === 0
+            ? `The tool looked at ${result.filesRead} of ${result.filesTotal} files and found no problems.`
+            : `The tool looked at ${result.filesRead} of ${result.filesTotal} files and found ${findings.length} problem${
+                findings.length === 1 ? '' : 's'
+              }: ${breakdown}. ${result.counts.block} of them stop a release and ${result.counts.warn} are warnings.`,
+      }),
+    );
+
+    if (findings.length > 0) {
+      let shown = 0;
+      for (const severity of PLAIN_SEVERITY_ORDER) {
+        const group = findings.filter((finding) => finding.severity === severity);
+        if (group.length === 0) continue;
+
+        body.append(el('h3', { class: 'plain-group', text: `${PLAIN_SEVERITY[severity]} — ${group.length}` }));
+
+        const visible = group.slice(0, Math.max(0, PLAIN_MAX_ITEMS - shown));
+        shown += visible.length;
+        for (const finding of visible) body.append(plainItem(finding));
+
+        if (visible.length < group.length) {
+          body.append(
+            el('p', {
+              class: 'plain-note',
+              text: `${group.length - visible.length} more in this group are not shown here — they are in the findings list.`,
+            }),
+          );
+        }
+      }
+
+      body.append(el('h3', { class: 'plain-group', text: 'Files with problems' }));
+      body.append(plainFiles(findings));
+    }
+
+    body.append(
+      el('p', {
+        class: 'plain-note',
+        text: 'This is the same list the scan produced: nothing was added, left out or re-graded. The wording is fixed text, not written for this scan.',
+      }),
+    );
+  }
+
+  function openPlainSummary() {
+    if (!state.result) return;
+    renderPlainSummary();
+    const modal = document.getElementById('plain-modal');
+    modal.hidden = false;
+    document.getElementById('plain-close').focus();
+  }
+
+  function closePlainSummary() {
+    document.getElementById('plain-modal').hidden = true;
+  }
+
   /* -------------------------------------------------------------- events */
 
   function downloadBlob(text, fileName, type) {
@@ -858,6 +1123,7 @@
 
       document.getElementById('layout').hidden = false;
       document.getElementById('results-toolbar').hidden = false;
+      document.getElementById('plain-summary').disabled = false;
       document.getElementById('download').disabled = false;
       document.getElementById('download-sarif').disabled = false;
       document.getElementById('copy-markdown').disabled = false;
@@ -881,6 +1147,12 @@
     document.getElementById('download').addEventListener('click', downloadJson);
     document.getElementById('download-sarif').addEventListener('click', downloadSarif);
     document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);
+    document.getElementById('plain-summary').addEventListener('click', openPlainSummary);
+    document.getElementById('plain-close').addEventListener('click', closePlainSummary);
+    document.getElementById('plain-done').addEventListener('click', closePlainSummary);
+    document.getElementById('plain-modal').addEventListener('click', (event) => {
+      if (event.target.id === 'plain-modal') closePlainSummary();
+    });
 
     document.getElementById('browse-button').addEventListener('click', openBrowser);
     document.getElementById('upload-button').addEventListener('click', () => {
@@ -919,7 +1191,9 @@
       if (event.target.id === 'browse-modal') closeBrowser();
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && browse.open) closeBrowser();
+      if (event.key !== 'Escape') return;
+      if (browse.open) closeBrowser();
+      else if (!document.getElementById('plain-modal').hidden) closePlainSummary();
     });
 
     try {

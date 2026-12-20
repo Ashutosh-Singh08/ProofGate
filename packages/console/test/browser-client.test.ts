@@ -155,18 +155,25 @@ function mount(baseUrl: string): Harness {
   for (const match of html.matchAll(/id="([^"]+)"/gu)) ids.add(match[1]!);
   for (const match of script.matchAll(/getElementById\('([^']+)'\)/gu)) ids.add(match[1]!);
 
-  // Elements the markup ships with the `hidden` attribute start hidden, as in a browser.
+  // Elements the markup ships with `hidden` / `disabled` start that way, as in a browser.
   const hiddenIds = new Set<string>();
+  const disabledIds = new Set<string>();
   for (const match of html.matchAll(/<[a-z][^>]*>/giu)) {
     const tag = match[0];
     const id = /id="([^"]+)"/u.exec(tag)?.[1];
-    if (id && /\shidden(?:\s|>|=)/u.test(tag)) hiddenIds.add(id);
+    if (!id) continue;
+    if (/\shidden(?:\s|>|=)/u.test(tag)) hiddenIds.add(id);
+    if (/\sdisabled(?:\s|>|=)/u.test(tag)) disabledIds.add(id);
   }
 
   const { document, registry } = buildDocument([...ids]);
   for (const id of hiddenIds) {
     const node = registry.get(id);
     if (node) node.hidden = true;
+  }
+  for (const id of disabledIds) {
+    const node = registry.get(id);
+    if (node) node.disabled = true;
   }
 
   const context: Record<string, unknown> = {
@@ -538,5 +545,102 @@ describe('console client (scan result)', () => {
     expect(harness.get('download').disabled).toBe(false);
     expect(harness.get('download-sarif').disabled).toBe(false);
     expect(harness.get('copy-markdown').disabled).toBe(false);
+  });
+});
+
+describe('console client (plain-language summary)', () => {
+  let vulnerable: StartedConsole;
+  let safe: StartedConsole;
+  let cleanDir: string;
+  let vulnerableHarness: Harness;
+  let safeHarness: Harness;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    vulnerable = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    vulnerableHarness = mount(vulnerable.url);
+    await until(() => vulnerableHarness.get('root-dir').value.length > 0);
+
+    cleanDir = fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'proofgate-clean-'));
+    fs.writeFileSync(path.join(cleanDir, 'index.js'), 'module.exports = { ok: true };');
+    safe = await startConsole({ port: 0, defaultRoot: cleanDir, fixtures: [] });
+    safeHarness = mount(safe.url);
+    await until(() => safeHarness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await vulnerable.close();
+    await safe.close();
+    fs.rmSync(cleanDir, { recursive: true, force: true });
+  });
+
+  function withClass(node: FakeNode, className: string): FakeNode[] {
+    const found: FakeNode[] = [];
+    for (const child of node.children) {
+      if (child.className.split(/\s+/).includes(className)) found.push(child);
+      found.push(...withClass(child, className));
+    }
+    return found;
+  }
+
+  async function scan(harness: Harness): Promise<void> {
+    harness.get('scan-form').dispatch('submit');
+    await until(() => harness.get('layout').hidden === false, 60_000);
+  }
+
+  it('stays disabled until a scan has finished', () => {
+    expect(vulnerableHarness.get('plain-summary').disabled).toBe(true);
+  });
+
+  it('gives the verdict in words, keeps every finding and points at each file and line', async () => {
+    await scan(vulnerableHarness);
+    expect(vulnerableHarness.get('plain-summary').disabled).toBe(false);
+
+    vulnerableHarness.get('plain-summary').dispatch('click');
+    expect(vulnerableHarness.get('plain-modal').hidden).toBe(false);
+
+    const body = vulnerableHarness.get('plain-body');
+    expect(withClass(body, 'plain-verdict-headline')[0]!.textContent).toBe('Do not ship this yet');
+    expect(withClass(body, 'plain-intro')[0]!.textContent).toContain('21 problems');
+
+    // Same findings, same severities: nothing added, dropped or re-graded.
+    const badgeCounts = new Map<string, number>();
+    for (const node of vulnerableHarness.get('findings').find('span')) {
+      const match = /^badge (CRITICAL|HIGH|MEDIUM|LOW|INFO)$/.exec(node.className);
+      if (match) badgeCounts.set(match[1]!, (badgeCounts.get(match[1]!) ?? 0) + 1);
+    }
+    const itemCounts = new Map<string, number>();
+    const items = withClass(body, 'plain-item');
+    for (const item of items) {
+      const severity = item.className.split(/\s+/)[1]!;
+      itemCounts.set(severity, (itemCounts.get(severity) ?? 0) + 1);
+    }
+    expect(itemCounts).toEqual(badgeCounts);
+    expect(items.length).toBe(vulnerableHarness.get('findings').children.length);
+
+    for (const item of items) {
+      const where = withClass(item, 'mono')[0]!;
+      expect(where.textContent).toMatch(/, line \d+$/);
+      expect(withClass(item, 'plain-what')[0]!.textContent.length).toBeGreaterThan(10);
+    }
+
+    const files = withClass(body, 'plain-files')[0]!;
+    expect(files.children.length).toBeGreaterThan(0);
+    expect(withClass(body, 'plain-group').some((node) => node.textContent.startsWith('Critical'))).toBe(true);
+  });
+
+  it('closes with the button', () => {
+    vulnerableHarness.get('plain-done').dispatch('click');
+    expect(vulnerableHarness.get('plain-modal').hidden).toBe(true);
+  });
+
+  it('says so plainly when a scan found nothing', async () => {
+    await scan(safeHarness);
+    safeHarness.get('plain-summary').dispatch('click');
+
+    const body = safeHarness.get('plain-body');
+    expect(withClass(body, 'plain-verdict-headline')[0]!.textContent).toBe('No blocking problems found');
+    expect(withClass(body, 'plain-intro')[0]!.textContent).toContain('found no problems');
+    expect(withClass(body, 'plain-item').length).toBe(0);
   });
 });

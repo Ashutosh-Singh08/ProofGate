@@ -81,11 +81,27 @@
     <section class="summary" id="summary" hidden></section>
 
     <section class="results-toolbar" id="results-toolbar" hidden>
-      <span class="label">Export this scan</span>
-      <div class="actions">
-        <button type="button" class="ghost" id="download" disabled>Download JSON</button>
-        <button type="button" class="ghost" id="download-sarif" disabled>Download SARIF</button>
-        <button type="button" class="ghost" id="copy-markdown" disabled>Copy PR comment</button>
+      <div class="group">
+        <span class="label">Understand</span>
+        <div class="actions">
+          <button
+            type="button"
+            class="ghost"
+            id="plain-summary"
+            disabled
+            title="The same findings, in everyday words, still pointing at the file and line"
+          >
+            Explain in plain language
+          </button>
+        </div>
+      </div>
+      <div class="group">
+        <span class="label">Export this scan</span>
+        <div class="actions">
+          <button type="button" class="ghost" id="download" disabled>Download JSON</button>
+          <button type="button" class="ghost" id="download-sarif" disabled>Download SARIF</button>
+          <button type="button" class="ghost" id="copy-markdown" disabled>Copy PR comment</button>
+        </div>
       </div>
     </section>
 
@@ -122,6 +138,21 @@
         <footer class="modal-foot">
           <button type="button" class="ghost" id="browse-cancel">Cancel</button>
           <button type="button" id="browse-select">Use this folder</button>
+        </footer>
+      </div>
+    </div>
+
+    <div class="modal" id="plain-modal" hidden role="dialog" aria-modal="true" aria-labelledby="plain-title">
+      <div class="modal-card plain-card">
+        <header class="modal-head">
+          <h2 id="plain-title">What this scan found, in plain words</h2>
+          <button type="button" class="ghost" id="plain-close" aria-label="Close the plain-language summary">&times;</button>
+        </header>
+
+        <div class="plain-body" id="plain-body"></div>
+
+        <footer class="modal-foot">
+          <button type="button" id="plain-done">Close</button>
         </footer>
       </div>
     </div>
