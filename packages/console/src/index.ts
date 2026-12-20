@@ -6,14 +6,24 @@
  * context budget can be inspected interactively while the engine is built.
  */
 
+export { createConsoleServer, listDirectories, startConsole } from './server';
+export type { BrowseEntry, BrowseResponse, ConsoleOptions, ScanRequest, StartedConsole } from './server';
+
 export {
-  buildWindowsPickScript,
-  createConsoleServer,
-  createPlatformPicker,
-  listDirectories,
-  PickerUnsupportedError,
-  startConsole,
-} from './server';
+  locate,
+  LOCATE_AMBIGUITY_WINDOW_MS,
+  LOCATE_HEAD_BYTES,
+  LOCATE_MAX_DEPTH,
+  LOCATE_MAX_ENTRIES,
+  LOCATE_MAX_LISTED_FILES,
+  LOCATE_MAX_SAMPLES,
+  LOCATE_TIME_BUDGET_MS,
+  LocateError,
+  searchRoots,
+  validateLocateRequest,
+} from './locate';
+export type { LocateFile, LocateOptions, LocateRequest, LocateResult, LocateSample } from './locate';
+
 export {
   createUploadStore,
   MAX_UPLOAD_DEPTH,
@@ -24,14 +34,3 @@ export {
   UploadError,
 } from './upload';
 export type { SkippedFile, UploadSession, UploadStore, UploadSummary } from './upload';
-export type {
-  BrowseEntry,
-  BrowseResponse,
-  ConsoleOptions,
-  PickKind,
-  PickRequest,
-  PickResult,
-  Picker,
-  ScanRequest,
-  StartedConsole,
-} from './server';

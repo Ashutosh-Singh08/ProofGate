@@ -3,14 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
-import {
-  buildWindowsPickScript,
-  PickerUnsupportedError,
-  startConsole,
-  type PickRequest,
-  type PickResult,
-  type StartedConsole,
-} from '../src/server';
+import { startConsole, type StartedConsole } from '../src/server';
 import {
   createUploadStore,
   MAX_UPLOAD_DEPTH,
@@ -257,118 +250,6 @@ describe('console server', () => {
     });
   });
 
-  describe('POST /api/pick', () => {
-    let pickerStarted: StartedConsole;
-    let seen: PickRequest[] = [];
-    let behaviour: (request: PickRequest, signal: AbortSignal) => Promise<PickResult>;
-
-    beforeAll(async () => {
-      seen = [];
-      behaviour = async () => ({ path: '/chosen', folder: '/chosen', cancelled: false });
-      pickerStarted = await startConsole({
-        port: 0,
-        defaultRoot: fixture,
-        fixtures: [fixture],
-        pick: async (request, signal) => {
-          seen.push(request);
-          return behaviour(request, signal);
-        },
-      });
-    });
-
-    afterAll(async () => {
-      await pickerStarted.close();
-    });
-
-    async function pick(payload: unknown, init: RequestInit = {}): Promise<{ status: number; body: any }> {
-      const response = await fetch(`${pickerStarted.url}/api/pick`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
-        body: JSON.stringify(payload),
-        ...init,
-      });
-      return { status: response.status, body: await response.json() };
-    }
-
-    it('forwards the kind and start path and returns the chosen folder', async () => {
-      seen = [];
-      behaviour = async () => ({ path: '/chosen', folder: '/chosen', cancelled: false });
-
-      const { status, body } = await pick({ kind: 'folder', start: fixture });
-      expect(status).toBe(200);
-      expect(body).toEqual({ path: '/chosen', folder: '/chosen', cancelled: false });
-      expect(seen).toEqual([{ kind: 'folder', start: fixture }]);
-    });
-
-    it('defaults to a folder pick when the kind is missing or unknown', async () => {
-      seen = [];
-      await pick({});
-      await pick({ kind: 'device' });
-      expect(seen.map((request) => request.kind)).toEqual(['folder', 'folder']);
-      expect(seen[0]!.start).toBeUndefined();
-    });
-
-    it('reports a cancelled dialog without inventing a path', async () => {
-      behaviour = async () => ({ path: null, folder: null, cancelled: true });
-      const { status, body } = await pick({ kind: 'file' });
-      expect(status).toBe(200);
-      expect(body).toEqual({ path: null, folder: null, cancelled: true });
-    });
-
-    it('answers 500 when the dialog fails and 501 when no dialog exists', async () => {
-      behaviour = async () => {
-        throw new Error('picker exploded');
-      };
-      const failed = await pick({ kind: 'folder' });
-      expect(failed.status).toBe(500);
-      expect(failed.body.error).toBe('picker exploded');
-
-      behaviour = async () => {
-        throw new PickerUnsupportedError('no picker on this platform');
-      };
-      const unsupported = await pick({ kind: 'folder' });
-      expect(unsupported.status).toBe(501);
-      expect(unsupported.body.error).toContain('no picker');
-    });
-
-    it('refuses a second dialog while one is open', async () => {
-      let release: (result: PickResult) => void = () => undefined;
-      behaviour = () =>
-        new Promise<PickResult>((resolve) => {
-          release = resolve;
-        });
-
-      const first = pick({ kind: 'folder' });
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const second = await pick({ kind: 'folder' });
-      expect(second.status).toBe(409);
-      expect(second.body.error).toContain('already open');
-
-      release({ path: '/one', folder: '/one', cancelled: false });
-      expect((await first).status).toBe(200);
-
-      // The slot is free again.
-      behaviour = async () => ({ path: '/two', folder: '/two', cancelled: false });
-      expect((await pick({ kind: 'folder' })).status).toBe(200);
-    });
-
-    it("refuses a foreign origin and allows the console's own", async () => {
-      behaviour = async () => ({ path: '/chosen', folder: '/chosen', cancelled: false });
-
-      const foreign = await pick({ kind: 'folder' }, { headers: { origin: 'http://evil.example' } });
-      expect(foreign.status).toBe(403);
-
-      const own = await pick({ kind: 'folder' }, { headers: { origin: pickerStarted.url } });
-      expect(own.status).toBe(200);
-    });
-
-    it('refuses a method other than POST', async () => {
-      const response = await fetch(`${pickerStarted.url}/api/pick`);
-      expect(response.status).toBe(405);
-    });
-  });
-
   describe('folder upload', () => {
     let uploadStarted: StartedConsole;
     let base: string;
@@ -510,21 +391,155 @@ describe('console server', () => {
     });
   });
 
-  it('builds a Windows dialog script that cannot be broken out of', () => {
-    const backslash = String.fromCharCode(92);
-    const start = ['C:', 'Users', "o'brien", 'repo'].join(backslash);
-    const folder = buildWindowsPickScript('folder', start);
-    const file = buildWindowsPickScript('file', start);
+  describe('POST /api/locate', () => {
+    let locateStarted: StartedConsole;
+    let workspace: string;
+    let head: (content: string) => string;
 
-    expect(folder).toContain('FolderBrowserDialog');
-    expect(file).toContain('OpenFileDialog');
-    // The path never appears literally in the script: it is base64.
-    expect(folder).not.toContain(start);
-    expect(folder).toContain(Buffer.from('folder', 'utf8').toString('base64'));
-    expect(file).toContain(Buffer.from('file', 'utf8').toString('base64'));
-    expect(folder).toContain(Buffer.from(start, 'utf8').toString('base64'));
-    expect(folder).toContain('PROOFGATE_PICKED:');
-    expect(folder).toContain('PROOFGATE_CANCELLED');
+    beforeAll(async () => {
+      workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-locate-'));
+      const first = path.join(workspace, 'one', 'my-repo', 'src');
+      const second = path.join(workspace, 'two', 'my-repo', 'src');
+      fs.mkdirSync(first, { recursive: true });
+      fs.mkdirSync(second, { recursive: true });
+      fs.writeFileSync(path.join(first, 'app.js'), 'const first = 1;');
+      fs.writeFileSync(path.join(first, 'extra.txt'), 'extra');
+      fs.writeFileSync(path.join(second, 'app.js'), 'const other = 2;');
+      fs.mkdirSync(path.join(workspace, 'three'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'three', 'unique.txt'), 'unique file');
+
+      locateStarted = await startConsole({
+        port: 0,
+        defaultRoot: workspace,
+        fixtures: [],
+        locateRoots: [workspace],
+      });
+    });
+
+    afterAll(async () => {
+      await locateStarted.close();
+      fs.rmSync(workspace, { recursive: true, force: true });
+    });
+
+    head = (content: string) => Buffer.from(content, 'utf8').subarray(0, 1024).toString('hex');
+
+    async function locate(body: unknown, init: RequestInit = {}): Promise<{ status: number; body: any }> {
+      const response = await fetch(`${locateStarted.url}/api/locate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+        body: JSON.stringify(body),
+        ...init,
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    it('refuses two copies that both match instead of picking one', async () => {
+      const { status, body } = await locate({
+        kind: 'folder',
+        name: 'my-repo',
+        samples: [{ path: 'src/app.js', size: 16, head: head('const first = 1;') }],
+      });
+      // Both copies hold a 16-byte src/app.js, so only the content tells them apart:
+      // with the head of one of them the match is exact, without it they are ambiguous.
+      const withoutHead = await locate({
+        kind: 'folder',
+        name: 'my-repo',
+        samples: [{ path: 'src/app.js', size: 16 }],
+      });
+      expect(withoutHead.status).toBe(409);
+      expect(withoutHead.body.status).toBe('ambiguous');
+      expect(withoutHead.body.candidates).toHaveLength(2);
+      expect(status).toBe(200);
+      expect(body.status).toBe('found');
+      expect(body.path).toBe(path.join(workspace, 'one', 'my-repo'));
+      expect(body.folder).toBe(body.path);
+      expect(body.complete).toBe(true);
+    });
+
+    it('answers 404 when nothing matches, including a sample with the wrong size', async () => {
+      const missing = await locate({
+        kind: 'folder',
+        name: 'my-repo',
+        samples: [{ path: 'src/app.js', size: 16, head: head('const third = 3;') }],
+      });
+      expect(missing.status).toBe(404);
+      expect(missing.body.status).toBe('not-found');
+
+      const wrongSize = await locate({
+        kind: 'folder',
+        name: 'my-repo',
+        samples: [{ path: 'src/app.js', size: 999, head: head('const first = 1;') }],
+      });
+      expect(wrongSize.status).toBe(404);
+
+      const unknownName = await locate({ kind: 'folder', name: 'nope', samples: [{ path: 'a', size: 1 }] });
+      expect(unknownName.status).toBe(404);
+    });
+
+    it('finds a file and answers with the folder that contains it', async () => {
+      const { status, body } = await locate({
+        kind: 'file',
+        name: 'unique.txt',
+        size: 'unique file'.length,
+        head: head('unique file'),
+      });
+      expect(status).toBe(200);
+      expect(body.path).toBe(path.join(workspace, 'three', 'unique.txt'));
+      expect(body.folder).toBe(path.join(workspace, 'three'));
+    });
+
+    it('uses the files the browser listed as extra evidence', async () => {
+      const samples = [{ path: 'src/app.js', size: 16, head: head('const first = 1;') }];
+
+      const found = await locate({
+        kind: 'folder',
+        name: 'my-repo',
+        samples,
+        entries: [{ path: 'src/extra.txt', size: 'extra'.length }],
+      });
+      expect(found.status).toBe(200);
+      expect(found.body.path).toBe(path.join(workspace, 'one', 'my-repo'));
+
+      const wrongSize = await locate({
+        kind: 'folder',
+        name: 'my-repo',
+        samples,
+        entries: [{ path: 'src/extra.txt', size: 999 }],
+      });
+      expect(wrongSize.status).toBe(404);
+      expect(wrongSize.body.status).toBe('not-found');
+    });
+
+    it('refuses a body that is not a JSON object', async () => {
+      const broken = await locate(undefined, { body: 'not json' });
+      expect(broken.status).toBe(400);
+
+      expect((await locate([1, 2, 3])).status).toBe(400);
+      expect((await locate(null)).status).toBe(400);
+    });
+
+    it('rejects malformed requests', async () => {
+      expect((await locate({ kind: 'folder', name: 'x' })).status).toBe(400);
+      expect((await locate({ kind: 'folder', name: '../x', samples: [{ path: 'a', size: 1 }] })).status).toBe(400);
+      expect((await locate({ kind: 'device', name: 'x' })).status).toBe(400);
+      expect((await locate({ kind: 'file', name: '' })).status).toBe(400);
+    });
+
+    it('refuses a foreign origin and a method other than POST', async () => {
+      const request = {
+        kind: 'file' as const,
+        name: 'unique.txt',
+        size: 'unique file'.length,
+        head: head('unique file'),
+      };
+      const foreign = await locate(request, { headers: { origin: 'http://evil.example' } });
+      expect(foreign.status).toBe(403);
+
+      const own = await locate(request, { headers: { origin: locateStarted.url } });
+      expect(own.status).toBe(200);
+
+      expect((await fetch(`${locateStarted.url}/api/locate`)).status).toBe(405);
+    });
   });
 
   it('rejects unsupported methods', async () => {

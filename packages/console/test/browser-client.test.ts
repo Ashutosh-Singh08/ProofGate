@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startConsole, type PickRequest, type PickResult, type StartedConsole } from '../src/server';
+import { startConsole, type StartedConsole } from '../src/server';
 import { createUploadStore } from '../src/upload';
 
 /**
@@ -289,110 +289,105 @@ describe('console client (in-page folder list)', () => {
   });
 });
 
-describe('console client (native dialog buttons)', () => {
+describe('console client (choose folder / choose file)', () => {
   let started: StartedConsole;
-  let tree: string;
+  let workspace: string;
   let harness: Harness;
-  let seen: PickRequest[] = [];
-  let behaviour: (request: PickRequest, signal: AbortSignal) => Promise<PickResult>;
 
   beforeAll(async () => {
-    tree = fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'proofgate-native-'));
-    fs.mkdirSync(path.join(tree, 'alpha'));
-    fs.writeFileSync(path.join(tree, 'alpha', 'app.js'), '// file');
+    workspace = fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'proofgate-locate-client-'));
+    const repo = path.join(workspace, 'projects', 'demo', 'src');
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'main.js'), 'const demo = true;');
+    fs.writeFileSync(path.join(workspace, 'projects', 'demo', 'README.md'), '# demo');
+    fs.mkdirSync(path.join(workspace, 'copies', 'demo', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, 'copies', 'demo', 'src', 'main.js'), 'const demo = true;');
 
-    seen = [];
-    behaviour = async () => ({ path: tree, folder: tree, cancelled: false });
-
-    started = await startConsole({
-      port: 0,
-      defaultRoot: tree,
-      fixtures: [tree],
-      pick: async (request, signal) => {
-        seen.push(request);
-        return behaviour(request, signal);
-      },
-    });
+    started = await startConsole({ port: 0, defaultRoot: workspace, fixtures: [], locateRoots: [workspace] });
     harness = mount(started.url);
     await until(() => harness.get('root-dir').value.length > 0);
   });
 
   afterAll(async () => {
     await started.close();
-    fs.rmSync(tree, { recursive: true, force: true });
+    fs.rmSync(workspace, { recursive: true, force: true });
   });
 
-  it('asks for a folder at the current path and takes the answer', async () => {
-    seen = [];
-    const chosen = path.join(tree, 'alpha');
-    behaviour = async () => ({ path: chosen, folder: chosen, cancelled: false });
+  function picked(relativePath: string, content: string): Blob {
+    const file = new Blob([content], { type: 'text/plain' });
+    Object.defineProperty(file, 'webkitRelativePath', { value: relativePath });
+    Object.defineProperty(file, 'name', { value: relativePath.split('/').pop() });
+    return file;
+  }
 
-    harness.get('pick-folder').dispatch('click');
-    await until(() => harness.get('root-dir').value === chosen);
+  it('opens the browser picker from the buttons', async () => {
+    let folderClicks = 0;
+    let fileClicks = 0;
+    harness.get('locate-folder-input').addEventListener('click', () => {
+      folderClicks += 1;
+    });
+    harness.get('locate-file-input').addEventListener('click', () => {
+      fileClicks += 1;
+    });
 
-    expect(seen).toEqual([{ kind: 'folder', start: tree }]);
+    harness.get('locate-folder').dispatch('click');
+    harness.get('locate-file').dispatch('click');
+
+    expect(folderClicks).toBe(1);
+    expect(fileClicks).toBe(1);
+  });
+
+  it('puts the real folder path into the field after a folder is picked', async () => {
+    const input = harness.get('locate-folder-input');
+    input.files = [picked('demo/src/main.js', 'const demo = true;'), picked('demo/README.md', '# demo')];
+    input.dispatch('change');
+
+    await until(() => harness.get('status').textContent.startsWith('folder set to'));
+    expect(harness.get('root-dir').value).toBe(path.join(workspace, 'projects', 'demo'));
     expect(harness.get('status').textContent).toContain('press Scan');
-    expect(harness.get('pick-folder').disabled).toBe(false);
-    expect(harness.get('pick-file').disabled).toBe(false);
+    expect(harness.get('locate-folder').disabled).toBe(false);
   });
 
-  it('asks for a file and scans the folder that contains it', async () => {
-    seen = [];
-    const file = path.join(tree, 'alpha', 'app.js');
-    behaviour = async () => ({ path: file, folder: path.dirname(file), cancelled: false });
-
-    harness.get('pick-file').dispatch('click');
-    await until(() => seen.length > 0 && harness.get('root-dir').value === path.dirname(file));
-
-    expect(seen[0]!.kind).toBe('file');
-    expect(harness.get('status').textContent).toContain('picked');
-    expect(harness.get('status').textContent).toContain(file);
-  });
-
-  it('leaves the repository untouched when the dialog is cancelled', async () => {
+  it('refuses to guess when two copies match', async () => {
     const before = harness.get('root-dir').value;
-    behaviour = async () => ({ path: null, folder: null, cancelled: true });
+    const input = harness.get('locate-folder-input');
+    // A folder with only that one file matches both copies.
+    input.files = [picked('demo/src/main.js', 'const demo = true;')];
+    input.dispatch('change');
 
-    harness.get('pick-folder').dispatch('click');
-    await until(() => harness.get('status').textContent.includes('nothing chosen'));
-
-    expect(harness.get('root-dir').value).toBe(before);
-  });
-
-  it('shows a failing dialog and re-enables the buttons', async () => {
-    const before = harness.get('root-dir').value;
-    behaviour = async () => {
-      throw new Error('dialog exploded');
-    };
-
-    harness.get('pick-folder').dispatch('click');
     await until(() => harness.get('status').className.includes('error'));
-
-    expect(harness.get('status').textContent).toContain('picker failed: dialog exploded');
+    expect(harness.get('status').textContent).toContain('2 copies');
     expect(harness.get('root-dir').value).toBe(before);
-    expect(harness.get('pick-folder').disabled).toBe(false);
   });
 
-  it('disables both buttons while a dialog is open and ignores a second click', async () => {
-    seen = [];
-    let release: (result: PickResult) => void = () => undefined;
-    behaviour = () =>
-      new Promise<PickResult>((resolve) => {
-        release = resolve;
-      });
+  it('says so when nothing matches, and leaves the field alone', async () => {
+    const before = harness.get('root-dir').value;
+    const input = harness.get('locate-folder-input');
+    input.files = [picked('ghost/src/main.js', 'const ghost = true;')];
+    input.dispatch('change');
 
-    harness.get('pick-folder').dispatch('click');
-    await until(() => harness.get('pick-folder').disabled === true && seen.length === 1);
-    expect(harness.get('pick-file').disabled).toBe(true);
+    await until(() => harness.get('status').textContent.includes('could not find'));
+    expect(harness.get('root-dir').value).toBe(before);
+  });
 
-    // A second click while the first dialog is open must not reach the server.
-    harness.get('pick-file').dispatch('click');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(seen).toHaveLength(1);
+  it('uses the folder of a picked file and names the file it found', async () => {
+    const input = harness.get('locate-file-input');
+    input.files = [picked('README.md', '# demo')];
+    input.dispatch('change');
 
-    release({ path: tree, folder: tree, cancelled: false });
-    await until(() => harness.get('pick-folder').disabled === false);
-    expect(harness.get('root-dir').value).toBe(tree);
+    await until(() => harness.get('status').textContent.startsWith('picked '));
+    expect(harness.get('root-dir').value).toBe(path.join(workspace, 'projects', 'demo'));
+    expect(harness.get('status').textContent).toContain(path.join(workspace, 'projects', 'demo', 'README.md'));
+  });
+
+  it('does nothing when the picker is dismissed', async () => {
+    const before = harness.get('root-dir').value;
+    const input = harness.get('locate-folder-input');
+    input.files = [];
+    input.dispatch('change');
+
+    await until(() => harness.get('status').textContent.includes('nothing chosen'));
+    expect(harness.get('root-dir').value).toBe(before);
   });
 });
 

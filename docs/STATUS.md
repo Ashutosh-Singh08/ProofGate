@@ -308,16 +308,23 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   and the context budget (which files were analysed and why).
 - `POST /api/scan` runs `analyze()`; `POST /api/report` re-runs the scan and returns SARIF 2.1.0 or
   the idempotent PR-comment Markdown (the UI offers "Download SARIF" and "Copy PR comment").
-- **Local path:** the Repository field takes a path, and there are three ways to fill it without
-  pasting one: `Choose folder…` and `Choose file…` open the operating system's own dialog from the
-  local server (`POST /api/pick` — a browser cannot learn a real path from `<input type="file">`),
-  and `List…` browses folders inside the page (`GET /api/browse?path=`, sub-directories only,
-  parent path, 500-entry cap with `truncated`; `400` file, `404` missing, `403` unreadable).
-  Windows drives a PowerShell `FolderBrowserDialog`/`OpenFileDialog` (kind and start path
-  base64-encoded into the script, never interpolated), macOS `osascript`, Linux `zenity`; one dialog
-  at a time (`409`), foreign `Origin` refused (`403`), the child is killed when the browser goes
-  away, and a dialog left open for 10 minutes is closed. Choosing a file fills the field with the
-  folder that contains it, because the engine scans directories.
+- **Local path:** the Repository field takes a path, and there are four ways to fill it without
+  pasting one. `Choose folder…` and `Choose file…` open the **browser's** own picker; `Upload repo…`
+  copies a folder into a temporary workspace (below); and `List…` browses folders inside the page
+  (`GET /api/browse?path=`, sub-directories only, parent path, 500-entry cap with `truncated`;
+  `400` file, `404` missing, `403` unreadable).
+  A browser never tells a page where a picked file lives, so the selection is sent to
+  `POST /api/locate` as a fingerprint — the folder name, up to 20 files with their sizes and the hex
+  of their first 1024 bytes, plus up to 500 further files with their sizes — and the server searches
+  for a directory that satisfies **all** of it (cwd, the home directory and its usual sub-folders,
+  then every drive root; depth 6, 300 000 entries, 8 s budget; dependency, cache and system folders
+  skipped). A match is proven by content and never guessed: a search that finishes with no match is
+  `404 not-found`, one that ran out of budget is `503 gave-up`, two matches are `409 ambiguous` with
+  the candidates, and a foreign
+  `Origin` is refused (`403`). Once one match is proven the search keeps going for 1.2 s to look for
+  a second copy and then stops, so a successful answer carries `complete: false` — uniqueness is not
+  established. Choosing a file fills the field with the folder that contains it, because the engine
+  scans directories.
 - **Upload a repo:** `Upload repo…` opens the browser's folder picker and uploads the whole folder
   into a temporary workspace (`POST /api/upload` opens a session, `PUT /api/upload/<id>?path=<relative>`
   stores one file, `POST /api/upload/<id>/commit` closes it and returns the directory to scan,
@@ -327,13 +334,17 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
   start-up.
-- **48 tests:** 33 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
-  Markdown, bad input, method rejection, the browse endpoint, the picker's request handling,
-  cancellation, failures, 409/403/405, the script builder, and the upload session: paths, escapes,
-  sizes, commit, delete, methods) plus 15 client tests that run the real `public/app.js` in a `vm`
-  with a minimal DOM stub against a real server (list open/navigate/up/typed path/bad path/select/Esc,
-  native buttons: folder/file/cancel/failure/one-at-a-time, and upload: picker, relative paths,
-  skips, empty choice).
+- **58 tests:** 32 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+  Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
+  not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
+  wrong method — and the upload session:
+  paths, escapes, sizes, commit, delete, methods), 10 unit tests for the lookup itself (all samples
+  must match, listed files rule out a twin, missing/wrong-size/escaping listing, ambiguity, wrong
+  content, depth limit, file match, request validation, search roots), plus 16 client tests that run
+  the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
+  open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
+  the field, two copies refused, nothing found, folder of a picked file, dismissed picker; and upload:
+  picker, relative paths, skips, empty choice).
 
 ```bash
 pnpm build
@@ -341,18 +352,22 @@ node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
 ```
 
 Known limits: scanning is synchronous (a slow repository blocks the request), and the
-console has no authentication — it must stay on localhost (`/api/pick` additionally refuses a
-foreign `Origin`, but any local page with the right origin can open a dialog). The UI was verified
-through the endpoints and the vm-based client tests; it has **not** been clicked in a real browser
-here, so layout, focus order, scroll behaviour and whether the browser's folder picker offers the
-"Folder:" workflow the way the recorded reference does are unverified. The native dialog was checked
-only as "it opens and waits" — a `POST /api/pick` request stayed pending for 12 s and left no
-`powershell.exe` behind after the client hung up; nobody picked a path, so the chosen-path round trip
-and the placement above the browser are unverified, and the macOS/Linux paths were never run. Only
-the Windows path of the uploader was exercised live: a session, three `PUT`s, a refused traversal,
-`commit`, a real scan of the uploaded directory (`BLOCK`, 2 findings) and `DELETE`. Not implemented:
-uploading a `.zip`, drag-and-drop of a folder, cancelling an upload in progress, and a progress bar
-(the status line reports progress instead).
+console has no authentication — it must stay on localhost (`/api/locate` refuses a foreign `Origin`,
+but any local page with the right origin can ask for a lookup). The UI was verified through the
+endpoints and the vm-based client tests; it has **not** been clicked in a real browser here, so
+layout, focus order, scroll behaviour and whether the browser's own folder picker offers the
+"Folder:" workflow the way the recorded reference does are unverified. Measured on this machine
+(Windows, `127.0.0.1:26286`), a folder with three fingerprint files and five listed files was found
+in 1.2–1.3 s three times out of three (`200 found`, `complete: false`), a picked file was located in
+1.3 s, a folder that is missing or contradicts one listed file cost the full 8 s budget and returned
+`503 gave-up` (the UI says the search ran out of time), and scanning the located path returned
+`200` with `gateStatus: PASS` and 0 findings for `packages/types`. Uniqueness of a located folder is
+only checked inside the 1.2 s window, the search reaches depth 6 and skips dependency, cache and
+system folders (so a repository deeper than that, or under an excluded folder, is not found), and the
+lookup only covers drives that exist and are readable. The uploader was exercised live too: a session,
+three `PUT`s, a refused traversal, `commit`, a real scan of the uploaded directory (`BLOCK`, 2
+findings) and `DELETE`. Not implemented: uploading a `.zip`, drag-and-drop of a folder, cancelling an
+upload in progress, and a progress bar (the status line reports progress instead).
 
 ## Milestone 10 — benchmarks at scale, adversarial evaluation, load test ✅
 
@@ -642,7 +657,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 48 |
+| console | `pnpm --filter @proofgate/console run test` | 58 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

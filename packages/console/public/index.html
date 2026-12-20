@@ -21,14 +21,18 @@
           <label for="root-dir">Repository</label>
           <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
           <div class="field-actions">
-            <button type="button" id="pick-folder" title="Open the system dialog and choose a folder">
+            <button
+              type="button"
+              id="locate-folder"
+              title="Pick a folder in the browser; the console finds its real path on this machine"
+            >
               Choose folder&hellip;
             </button>
             <button
               type="button"
               class="ghost"
-              id="pick-file"
-              title="Open the system dialog and choose a file; the folder containing it is used"
+              id="locate-file"
+              title="Pick a file in the browser; the folder containing it is used"
             >
               Choose file&hellip;
             </button>
@@ -44,6 +48,8 @@
               List&hellip;
             </button>
           </div>
+          <input type="file" id="locate-folder-input" webkitdirectory directory multiple hidden />
+          <input type="file" id="locate-file-input" hidden />
           <input type="file" id="upload-input" webkitdirectory directory multiple hidden />
         </div>
         <label class="field narrow">

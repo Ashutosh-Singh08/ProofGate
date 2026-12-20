@@ -584,51 +584,6 @@
     setStatus(`folder set to ${browse.path} — press Scan`, false);
   }
 
-  /* ------------------------------------------------------- native picker */
-
-  let picking = false;
-
-  /** Opens the operating system's own dialog and takes the folder it returns. */
-  async function pickNative(kind) {
-    if (picking) return;
-    picking = true;
-    const folderButton = document.getElementById('pick-folder');
-    const fileButton = document.getElementById('pick-file');
-    folderButton.disabled = true;
-    fileButton.disabled = true;
-    setStatus(kind === 'file' ? 'opening the file dialog…' : 'opening the folder dialog…', false);
-
-    try {
-      const start = document.getElementById('root-dir').value.trim();
-      const response = await fetch('/api/pick', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind, start: start || undefined }),
-      });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || `picker failed (${response.status})`);
-
-      if (body.cancelled || !body.folder) {
-        setStatus('nothing chosen — repository unchanged', false);
-        return;
-      }
-
-      document.getElementById('root-dir').value = body.folder;
-      setStatus(
-        kind === 'file'
-          ? `picked ${body.path} — scanning the folder that contains it`
-          : `folder set to ${body.folder} — press Scan`,
-        false,
-      );
-    } catch (error) {
-      setStatus(`picker failed: ${error.message}`, true);
-    } finally {
-      picking = false;
-      folderButton.disabled = false;
-      fileButton.disabled = false;
-    }
-  }
-
   /* -------------------------------------------------------------- upload */
 
   /** Directories that never belong in an upload: VCS data, dependencies, build output. */
@@ -749,6 +704,140 @@
     }
   }
 
+  /* ------------------------------------------------------------- locate */
+
+  const LOCATE_HEAD_BYTES = 1024;
+  const LOCATE_MAX_SAMPLES = 20;
+  const LOCATE_MAX_LISTED_FILES = 500;
+  let locating = false;
+
+  function toHex(bytes) {
+    let out = '';
+    for (let index = 0; index < bytes.length; index += 1) {
+      out += bytes[index].toString(16).padStart(2, '0');
+    }
+    return out;
+  }
+
+  async function headOf(file) {
+    const buffer = await file.slice(0, LOCATE_HEAD_BYTES).arrayBuffer();
+    return toHex(new Uint8Array(buffer));
+  }
+
+  function rootNameOf(files) {
+    for (const file of files) {
+      const first = String(file.webkitRelativePath || '').split('/').filter(Boolean)[0];
+      if (first) return first;
+    }
+    return '';
+  }
+
+  /**
+   * Turns a browser picker selection into a real path.
+   *
+   * The browser will not say where the files live, so the console sends a
+   * fingerprint — the folder name plus real files with their sizes and first
+   * bytes — and the server looks for a directory that satisfies all of it.
+   */
+  async function locateSelection(kind, fileList) {
+    if (locating) return;
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) {
+      setStatus('nothing chosen — repository unchanged', false);
+      return;
+    }
+
+    locating = true;
+    const folderButton = document.getElementById('locate-folder');
+    const fileButton = document.getElementById('locate-file');
+    folderButton.disabled = true;
+    fileButton.disabled = true;
+
+    try {
+      let body;
+      let label;
+      if (kind === 'folder') {
+        const name = rootNameOf(files);
+        const candidates = files.filter((file) => {
+          const parts = String(file.webkitRelativePath || '').split('/').filter(Boolean);
+          return parts.length > 1 && !parts.slice(0, -1).some((part) => UPLOAD_IGNORED_DIRS.has(part));
+        });
+        // The largest files make the strongest fingerprint, and a small set keeps the request small.
+        if (candidates.length === 0) throw new Error('that folder has no file to fingerprint');
+        const chosen = [...candidates].sort((left, right) => right.size - left.size).slice(0, LOCATE_MAX_SAMPLES);
+        // Every listed file must also exist with that size where we look, which rules out
+        // a twin copy that shares only the sampled files.
+        const entries = candidates
+          .map((file) => ({
+            path: String(file.webkitRelativePath || '')
+              .split('/')
+              .filter(Boolean)
+              .slice(1)
+              .join('/'),
+            size: file.size,
+          }))
+          .sort((left, right) => left.path.localeCompare(right.path))
+          .slice(0, LOCATE_MAX_LISTED_FILES);
+        const samples = await Promise.all(
+          chosen.map(async (file) => ({
+            path: String(file.webkitRelativePath || '')
+              .split('/')
+              .filter(Boolean)
+              .slice(1)
+              .join('/'),
+            size: file.size,
+            head: await headOf(file),
+          })),
+        );
+        body = { kind, name, samples, entries };
+        label = name;
+      } else {
+        const file = files[0];
+        body = { kind, name: file.name, size: file.size, head: await headOf(file) };
+        label = file.name;
+      }
+
+      setStatus(`looking for ${label} on this machine…`, false);
+
+      const response = await fetch('/api/locate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        if (result.status === 'not-found') {
+          throw new Error(`could not find ${label} on this machine — paste the path or use Upload repo…`);
+        }
+        if (result.status === 'ambiguous') {
+          throw new Error(`${result.candidates.length} copies of ${label} match — paste the path you want, or use Upload repo…`);
+        }
+        if (result.status === 'gave-up') {
+          throw new Error('the search ran out of time — paste the path or use Upload repo…');
+        }
+        throw new Error(result.error || `lookup failed (${response.status})`);
+      }
+
+      document.getElementById('root-dir').value = result.folder;
+      const suffix = result.complete ? '' : ' (search was incomplete)';
+      setStatus(
+        kind === 'file'
+          ? `picked ${result.path} — scanning the folder that contains it${suffix}`
+          : `folder set to ${result.folder}${suffix} — press Scan`,
+        false,
+      );
+    } catch (error) {
+      setStatus(error.message, true);
+    } finally {
+      locating = false;
+      folderButton.disabled = false;
+      fileButton.disabled = false;
+      document.getElementById('locate-folder-input').value = '';
+      document.getElementById('locate-file-input').value = '';
+    }
+  }
+
   async function handleScan(event) {
     event.preventDefault();
     const button = document.getElementById('scan-button');
@@ -798,11 +887,17 @@
     document.getElementById('upload-input').addEventListener('change', (event) => {
       void uploadRepository(event.target.files);
     });
-    document.getElementById('pick-folder').addEventListener('click', () => {
-      void pickNative('folder');
+    document.getElementById('locate-folder').addEventListener('click', () => {
+      document.getElementById('locate-folder-input').click();
     });
-    document.getElementById('pick-file').addEventListener('click', () => {
-      void pickNative('file');
+    document.getElementById('locate-file').addEventListener('click', () => {
+      document.getElementById('locate-file-input').click();
+    });
+    document.getElementById('locate-folder-input').addEventListener('change', (event) => {
+      void locateSelection('folder', event.target.files);
+    });
+    document.getElementById('locate-file-input').addEventListener('change', (event) => {
+      void locateSelection('file', event.target.files);
     });
     document.getElementById('browse-close').addEventListener('click', closeBrowser);
     document.getElementById('browse-cancel').addEventListener('click', closeBrowser);
