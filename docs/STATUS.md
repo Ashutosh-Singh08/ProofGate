@@ -301,16 +301,20 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
 `packages/console` — a dependency-free local web UI over the **real** engine.
 
 - Node HTTP server bound to `127.0.0.1`; the UI only renders, the engine computes.
-- Look: white page and panels, light-blue bands and borders, black text; red, orange and green are
-  reserved for highlights (gate verdict, severity and gate badges, attack-path sink/source/guard
-  dots, remediation, warnings, error status). One light-blue primary button (`Scan`), everything
-  else is a white outlined button.
-- Layout: a brand strip, then one scan bar holding the Repository input with its four pickers on the
-  same line and `Mode` + `Scan` together at the right end (they stay together and right-aligned when
-  the bar wraps). The export buttons sit directly under the result summary and are hidden until a
-  scan has finished, instead of at the bottom of the page.
-- **Plain-language summary:** `Explain in plain language` (in the results toolbar, hidden until a
-  scan has finished) opens a panel that restates the same findings in everyday words: a verdict
+- Look: a dark shell after an enterprise security console — a navy sidebar with grouped views, a top
+  bar with the page name and the repository breadcrumb, a header card with the gate verdict and the
+  counters, a tab row with the active view in blue, and dark panels. Red, orange and green stay
+  highlights only (gate verdict, severity and gate badges, attack-path sink/source/guard nodes,
+  remediation, warnings, error status); blue is the action colour — `Scan`, `Clone & scan`, the
+  active tab and the active sidebar entry are the blue ones.
+- Layout: the sidebar (Analysis: Findings with the finding count, Attack graph, Files, Plain
+  language, CI snippet; Repository: Scan history), the top bar with `Change repository` — the
+  repository field, the scan options and the clone link fold away once a scan is on screen — then the
+  status line, the header card, and the tab row with the export buttons at its right end. One view is
+  on screen at a time; every view has a `Back to findings` button and Escape does the same. On a
+  narrow window the sidebar becomes a row of view chips above the page.
+- **Plain-language summary:** `Plain language` (a tab and a sidebar entry, out of reach until a
+  scan has finished) opens a view that restates the same findings in everyday words: a verdict
   headline ("Do not ship this yet" / "Safe to ship, but it needs attention" / "No blocking problems
   found"), a counted intro, then every finding grouped by severity with *What we found*, *Where*
   (`file, line`), *Why it matters* and *What to do*, a one-line "For the developer" with the original
@@ -318,8 +322,8 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   fixed text per rule and per CWE — no model is involved — so the panel cannot add, drop or
   re-grade a finding; findings that need human review say so, findings a decision already accepted
   are labelled, and at most 200 items are shown (the rest are in the findings list).
-- **Repository file viewer:** `Browse files` (in the results toolbar, hidden until a scan has finished)
-  opens a two-pane panel: the repository's files as a tree with a problem count on every file that has
+- **Repository file viewer:** `Files` (a tab and a sidebar entry, out of reach until a scan has
+  finished) shows a two-pane view: the repository's files as a tree with a problem count on every file that has
   one, and the selected file's code with line numbers, the problem lines marked in red, orange or grey
   by severity, and a row of chips that jump to them. Clicking a marked line selects that finding, and
   `Open this finding` closes the panel on it; the detail panel's `Show in file` button does the reverse.
@@ -330,7 +334,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   after an edit the marked lines can differ from the scan's.
 - **Scan history and diff:** every scan is saved (`~/.proofgate/console-scans`, or the directory in
   `PROOFGATE_CONSOLE_SCANS_DIR`; one JSON file each, the
-  50 most recent kept, outside the repository being scanned) and `Scan history` in the top bar lists
+  50 most recent kept, outside the repository being scanned) and `Scan history` in the sidebar lists
   the saved scans for the repository on screen — date, verdict, problem count, files, duration, mode.
   A row can be opened onto the main view, compared with the scan on screen, or deleted
   (`GET|DELETE /api/history`, `GET|DELETE /api/history/<id>`, `GET /api/diff?from=&to=`, all
@@ -351,7 +355,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   over 200 characters) is `400` — refs reach git as one argv element and never through a shell, but a
   leading `-` would still be read as an option. When git cannot give the diff the engine falls back to
   a full scan and the status line says so.
-- **CI snippet:** `CI snippet` (in the results toolbar, next to the export buttons) writes a
+- **CI snippet:** `CI snippet` (a tab and a sidebar entry) writes a
   `proofgate scan` command and a GitHub Actions job for the options on screen — mode, rules, context
   caps and refs, plus `--fail-on block --sarif proofgate.sarif --pr-comment-file
   proofgate-comment.md`. `proofgate scan` takes no path: it analyses the directory it runs in, so the
@@ -382,6 +386,12 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   `<repository>/.proofgate` exists — so a repository with decisions, or a repository whose folder was
   created by accepting a finding, gets `.proofgate/cache` written by the next scan. A repository with
   no `.proofgate` folder is never written to.
+- **Attack graph:** `Attack graph` draws the selected finding's attack path as an SVG node graph —
+  the finding in blue, its steps in a column coloured by kind (route blue, source orange, sink red,
+  guard green) and the files those steps touch, a file that holds other findings outlined in orange —
+  beside a panel that names the finding, its remediation, its evidence, the node that was clicked and
+  a code box with the finding id, location, rule and severity. A picker above the graph switches the
+  finding. The graph is drawn from the scan result alone, so it shows nothing the scan did not report.
 - Views: gate verdict + counters (incl. summary-cache hits/misses and decision counters),
   filterable finding list (severity / gate action / rule / text), finding detail (CWE, CVSS vector,
   status, AST hash, decision id), **interactive attack path**
@@ -422,7 +432,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
   start-up.
-- **142 tests:** 53 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+- **149 tests:** 53 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
   Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
   not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
   wrong method — `POST /api/clone` — success, refusals before git runs, foreign origin, wrong method —
@@ -439,7 +449,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   failure, the size cap, the stale sweep), 9 for the file listing and reader (skip lists, the file
   cap, binary detection, the size cap, path escapes), 9 for the history store and the diff (save, list,
   read back, filter by repository, remove and clear, refused ids, unreadable files, the 50-scan cap;
-  new, fixed, changed and unchanged findings), plus 49 client tests that run
+  new, fixed, changed and unchanged findings), plus 56 client tests that run
   the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
   open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
   the field, two copies refused, nothing found, folder of a picked file, dismissed picker; upload:
@@ -459,7 +469,10 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   report: one file with no script, no `src`, no absolute path, and one item with a file and line for
   every finding of the scan; and accept with reason: the button held until the write is confirmed, the
   refusal without a reason, the file written with the reason and the author, the rescan that shows the
-  finding as PASS, and Escape). Downloads are captured by the stub and read back as text. `hidden` and `disabled` from the
+  finding as PASS, and Escape; and the shell: the five views in the sidebar and in the tab row, out of
+  reach until a scan, the finding count in the sidebar, one view at a time with its name in the
+  breadcrumb, the attack graph with its nodes, edges and code box, a clicked node reading its step,
+  the graph switched to another finding, and going back with the button and with Escape). Downloads are captured by the stub and read back as text. `hidden` and `disabled` from the
   markup, as a browser would.
 
 ```bash
@@ -476,9 +489,10 @@ than 50, and the console never writes a scan into the repository being scanned �
 write inside `<repository>/.proofgate` when that folder already exists (decision status flips, the
 summary cache), and accept-with-reason writes a decision there after the confirmation. Auto-fix is
 not offered from the console. The UI was verified through the
-endpoints, the vm-based client tests and — for the new white/light-blue theme and the button
-placement — headless Chrome screenshots at 1440 px and 900 px wide (start page, a real scan of
-`benchmarks/fixtures/express-vuln` with 21 findings and `BLOCK`, and the in-page folder browser).
+endpoints, the vm-based client tests and headless Chrome screenshots at 1440 px and 900 px wide of
+the dark shell (start page, a real scan of `benchmarks/fixtures/express-vuln` with 21 findings and
+`BLOCK`, the findings view, the attack graph with a clicked sink node, the files view with a marked
+line, the plain-language view, the history view, the CI snippet view and the narrow layout).
 Accept with reason was exercised in headless Chrome on a temporary copy of `express-vuln` twice: the
 requests were `scan → decide → scan`, the second scan answered `suppressed: 1`, and the accepted
 finding was listed with a `PASS` gate badge while all 21 findings stayed on screen.
@@ -806,7 +820,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 142 |
+| console | `pnpm --filter @proofgate/console run test` | 149 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

@@ -8,6 +8,10 @@
     lastPayload: null,
     selectedId: null,
     selectedStep: null,
+    /** The view on screen: one of `VIEWS`. */
+    view: 'findings',
+    /** The node picked in the attack graph: `{ type: 'finding' | 'step' | 'file', … }`. */
+    graphNode: null,
     /** True when what is on screen is a saved scan that was opened, not a scan just run. */
     savedView: false,
     filters: {
@@ -61,6 +65,131 @@
     status.hidden = false;
     status.className = isError ? 'status error' : 'status';
     status.textContent = message;
+  }
+
+  /* --------------------------------------------------------------- views */
+
+  /**
+   * The views of the console. `Findings` is the list with its detail panel;
+   * every other view is a section of the markup that is shown on its own.
+   * `Scan history` lives in the sidebar, so it has no tab.
+   */
+  const VIEWS = [
+    { id: 'findings', label: 'Findings', element: 'layout', needsResult: true },
+    { id: 'graph', label: 'Attack graph', element: 'view-graph', needsResult: true },
+    { id: 'files', label: 'Files', element: 'view-files', needsResult: true },
+    { id: 'plain', label: 'Plain language', element: 'view-plain', needsResult: true },
+    { id: 'share', label: 'CI snippet', element: 'view-share', needsResult: true },
+    { id: 'history', label: 'Scan history', element: 'view-history', needsResult: false, sidebarButton: 'history-button' },
+  ];
+
+  /** The nav item and tab built for each view that has them. */
+  const viewControls = [];
+
+  function renderViews() {
+    const navList = document.getElementById('nav-items');
+    const tabs = document.getElementById('view-tabs');
+    clear(navList);
+    clear(tabs);
+    viewControls.length = 0;
+
+    for (const view of VIEWS) {
+      if (view.sidebarButton) continue;
+
+      const count = view.id === 'findings' ? el('span', { class: 'nav-count', id: 'nav-count', text: '0' }) : null;
+      const nav = el('button', { class: 'nav-item', type: 'button', onClick: () => openView(view.id) }, [
+        el('span', { text: view.label }),
+        count,
+      ]);
+      const tab = el('button', { class: 'tab', type: 'button', role: 'tab', onClick: () => openView(view.id) }, [
+        el('span', { text: view.label }),
+      ]);
+
+      navList.append(nav);
+      tabs.append(tab);
+      viewControls.push({ view, nav, tab });
+    }
+
+    syncViewControls();
+  }
+
+  /** A view that needs a scan stays out of reach until there is one. */
+  function syncViewControls() {
+    const ready = Boolean(state.result);
+    for (const control of viewControls) {
+      const disabled = control.view.needsResult && !ready;
+      control.nav.disabled = disabled;
+      control.tab.disabled = disabled;
+    }
+    const count = document.getElementById('nav-count');
+    if (count) count.textContent = ready ? String(state.result.findings.length) : '0';
+  }
+
+  function showView(id) {
+    const view = VIEWS.find((item) => item.id === id) ?? VIEWS[0];
+    state.view = view.id;
+
+    for (const item of VIEWS) {
+      const node = document.getElementById(item.element);
+      if (!node) continue;
+      node.hidden = item.id !== view.id || (item.id === 'findings' && !state.result);
+    }
+
+    for (const control of viewControls) {
+      const active = control.view.id === view.id;
+      control.nav.className = active ? 'nav-item active' : 'nav-item';
+      control.tab.className = active ? 'tab active' : 'tab';
+      control.tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    for (const item of VIEWS) {
+      if (!item.sidebarButton) continue;
+      const button = document.getElementById(item.sidebarButton);
+      if (button) button.className = item.id === view.id ? 'nav-item active' : 'nav-item';
+    }
+
+    document.getElementById('page-title').textContent = view.label;
+    document.getElementById('page-crumb').textContent = state.result
+      ? `${state.result.rootDir} — ${state.result.findings.length} finding(s) — ${state.result.gateStatus}`
+      : 'No scan yet — choose a repository and press Scan';
+
+    if (view.id === 'graph') renderGraph();
+  }
+
+  /** The repository field, the options and the clone link fold away once a scan is on screen. */
+  function setScanControls(open) {
+    const controls = document.getElementById('scan-controls');
+    const toggle = document.getElementById('scan-toggle');
+    controls.hidden = !open;
+    toggle.textContent = open ? 'Hide scan controls' : 'Change repository';
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function backToFindings() {
+    showView('findings');
+  }
+
+  /**
+   * Opens a view the way its own entry point does: the file tree is listed,
+   * the plain summary is written, the CI snippet is built.
+   */
+  function openView(id) {
+    if (id === 'files') {
+      void openFilesView();
+      return;
+    }
+    if (id === 'plain') {
+      openPlainSummary();
+      return;
+    }
+    if (id === 'share') {
+      openCiSnippet();
+      return;
+    }
+    if (id === 'history') {
+      void openHistory();
+      return;
+    }
+    showView(id);
   }
 
   /* --------------------------------------------------------------- data */
@@ -253,6 +382,16 @@
     });
   }
 
+  /** One place to change the selected finding, so every panel follows it. */
+  function selectFinding(id) {
+    state.selectedId = id;
+    state.selectedStep = null;
+    state.graphNode = null;
+    renderFindings();
+    renderDetail();
+    if (state.view === 'graph') renderGraph();
+  }
+
   function renderFindings() {
     const list = document.getElementById('findings');
     const count = document.getElementById('findings-count');
@@ -272,10 +411,7 @@
         {
           class: finding.id === state.selectedId ? 'finding selected' : 'finding',
           onClick: () => {
-            state.selectedId = finding.id;
-            state.selectedStep = null;
-            renderFindings();
-            renderDetail();
+            selectFinding(finding.id);
           },
         },
         [
@@ -319,7 +455,7 @@
           type: 'button',
           text: 'Show in file',
           onClick: () => {
-            void openFilesModal(finding.filePath, finding.startLine);
+            void openFilesView(finding.filePath, finding.startLine);
           },
         }),
         el('button', {
@@ -453,6 +589,262 @@
     }
     table.append(body);
     return table;
+  }
+
+  /* --------------------------------------------------------- graph view */
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const GRAPH = { width: 216, height: 58, gap: 16, pad: 24, columnGap: 84 };
+
+  function svg(tag, attrs = {}, children = []) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'text') node.textContent = String(value);
+      else if (key.startsWith('on') && typeof value === 'function') {
+        node.addEventListener(key.slice(2).toLowerCase(), value);
+      } else {
+        node.setAttribute(key, String(value));
+        if (key === 'class') {
+          // A DOM stub keeps classes on `className`; a real SVG element only needs the attribute.
+          try {
+            node.className = String(value);
+          } catch {
+            /* read-only on some SVG implementations */
+          }
+        }
+      }
+    }
+    const list = Array.isArray(children) ? children.flat() : [children];
+    for (const child of list) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  function clip(text, max) {
+    const value = String(text ?? '');
+    return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+  }
+
+  /**
+   * The finding, every step of its attack path and every file those steps
+   * touch, with how many findings of the scan live in each file.
+   *
+   * This is drawn from the scan result only: the graph adds nothing to it.
+   */
+  function buildGraph(finding, result) {
+    const steps = finding.attackPath ?? [];
+    const files = [];
+    const add = (filePath, step) => {
+      let entry = files.find((item) => item.filePath === filePath);
+      if (!entry) {
+        entry = {
+          filePath,
+          steps: [],
+          findings: result.findings.filter((item) => item.filePath === filePath).length,
+        };
+        files.push(entry);
+      }
+      if (step) entry.steps.push(step);
+    };
+
+    for (const step of steps) add(step.filePath, step);
+    add(finding.filePath, null);
+    return { steps, files };
+  }
+
+  function graphNodeExists(node, steps, files) {
+    if (!node) return false;
+    if (node.type === 'finding') return true;
+    if (node.type === 'step') return Number.isInteger(node.index) && node.index >= 0 && node.index < steps.length;
+    if (node.type === 'file') return files.some((item) => item.filePath === node.filePath);
+    return false;
+  }
+
+  function renderGraphPicker() {
+    const select = document.getElementById('graph-finding');
+    if (!select) return;
+    clear(select);
+    if (!state.result) return;
+    for (const finding of visibleFindings()) {
+      select.append(el('option', { value: finding.id, text: `${finding.severity} · ${finding.title}` }));
+    }
+    select.value = state.selectedId ?? '';
+  }
+
+  function graphNodeRows(finding, steps, files, node) {
+    if (node.type === 'step') {
+      const step = steps[node.index];
+      return [
+        kvRow('type', step.kind),
+        kvRow('step', step.step),
+        kvRow('label', step.label),
+        kvRow('detail', step.detail),
+        kvRow('location', `${step.filePath}:${step.line}`),
+        kvRow('symbol', step.symbol ?? '—'),
+      ];
+    }
+    if (node.type === 'file') {
+      const entry = files.find((item) => item.filePath === node.filePath);
+      return [
+        kvRow('type', 'file'),
+        kvRow('path', entry.filePath),
+        kvRow('findings in file', entry.findings),
+        kvRow('steps of this path', entry.steps.length),
+      ];
+    }
+    return [
+      kvRow('type', 'finding'),
+      kvRow('rule', finding.ruleId),
+      kvRow('cwe', finding.cwe),
+      kvRow('severity', finding.severity),
+      kvRow('gate', finding.gateAction),
+      kvRow('location', `${finding.filePath}:${finding.startLine}-${finding.endLine}`),
+    ];
+  }
+
+  /** The facts of the selected finding, as plain text: id, where it is, which rule produced it. */
+  function graphCode(finding) {
+    return [
+      `id        ${finding.id}`,
+      `location  ${finding.filePath}:${finding.startLine}-${finding.endLine}`,
+      `rule      ${finding.ruleId} (${finding.cwe})`,
+      `severity  ${finding.severity} · gate ${finding.gateAction}`,
+      `symbol    ${finding.symbolName}`,
+    ].join(String.fromCharCode(10));
+  }
+
+  function renderGraph() {
+    const canvas = document.getElementById('graph-canvas');
+    const info = document.getElementById('graph-info');
+    if (!canvas || !info) return;
+    clear(canvas);
+    clear(info);
+    renderGraphPicker();
+
+    const finding = state.result?.findings.find((item) => item.id === state.selectedId);
+    if (!finding) {
+      canvas.append(el('p', { class: 'empty', text: 'Select a finding to see its attack path as a graph.' }));
+      return;
+    }
+
+    const { steps, files } = buildGraph(finding, state.result);
+    const { width: nodeWidth, height: nodeHeight, gap, pad, columnGap } = GRAPH;
+    const columns = [pad, pad + nodeWidth + columnGap, pad + 2 * (nodeWidth + columnGap)];
+    const rows = Math.max(steps.length, files.length, 1);
+    const width = columns[2] + nodeWidth + pad;
+    const height = pad * 2 + rows * nodeHeight + (rows - 1) * gap;
+    const yOf = (index, count) => pad + ((rows - count) * (nodeHeight + gap)) / 2 + index * (nodeHeight + gap);
+    const hubY = pad + (height - pad * 2 - nodeHeight) / 2;
+
+    if (!graphNodeExists(state.graphNode, steps, files)) state.graphNode = { type: 'finding' };
+    const picked = state.graphNode;
+    const pick = (node) => {
+      state.graphNode = node;
+      renderGraph();
+    };
+
+    const root = svg('svg', {
+      viewBox: `0 0 ${width} ${height}`,
+      width,
+      height,
+      role: 'img',
+      'aria-label': `Attack path of ${clip(finding.title, 60)}`,
+    });
+
+    const edge = (x1, y1, x2, y2) =>
+      svg('path', {
+        class: 'g-edge',
+        d: `M ${x1} ${y1} C ${x1 + columnGap / 2} ${y1}, ${x2 - columnGap / 2} ${y2}, ${x2} ${y2}`,
+      });
+
+    // Edges first, so the nodes sit on top of them.
+    for (const [index, step] of steps.entries()) {
+      const stepY = yOf(index, steps.length) + nodeHeight / 2;
+      root.append(edge(columns[0] + nodeWidth, hubY + nodeHeight / 2, columns[1], stepY));
+      const fileIndex = files.findIndex((item) => item.filePath === step.filePath);
+      if (fileIndex >= 0) {
+        root.append(
+          edge(columns[1] + nodeWidth, stepY, columns[2], yOf(fileIndex, files.length) + nodeHeight / 2),
+        );
+      }
+    }
+    if (steps.length === 0) {
+      root.append(edge(columns[0] + nodeWidth, hubY + nodeHeight / 2, columns[2], yOf(0, files.length) + nodeHeight / 2));
+    }
+
+    const node = (x, y, className, title, sub, key) => {
+      const choose = () => pick(key);
+      return svg(
+        'g',
+        {
+          class: `g-node ${className}${picked.type === key.type && picked.index === key.index && picked.filePath === key.filePath ? ' selected' : ''}`,
+          tabindex: '0',
+          role: 'button',
+          'aria-label': title,
+          onClick: choose,
+          onKeydown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            if (typeof event.preventDefault === 'function') event.preventDefault();
+            choose();
+          },
+        },
+        [
+          svg('rect', { x, y, width: nodeWidth, height: nodeHeight, rx: 9 }),
+          svg('text', { class: 'g-title', x: x + 12, y: y + 24, text: clip(title, 26) }),
+          svg('text', { class: 'g-sub', x: x + 12, y: y + 43, text: clip(sub, 32) }),
+        ],
+      );
+    };
+
+    root.append(
+      node(columns[0], hubY, 'kind-finding', `${finding.ruleId} · ${finding.cwe}`, `${finding.filePath}:${finding.startLine}`, {
+        type: 'finding',
+      }),
+    );
+    steps.forEach((step, index) => {
+      root.append(
+        node(columns[1], yOf(index, steps.length), `kind-${step.kind}`, `${step.step}. ${step.label}`, `${step.filePath}:${step.line}`, {
+          type: 'step',
+          index,
+        }),
+      );
+    });
+    files.forEach((entry, index) => {
+      root.append(
+        node(
+          columns[2],
+          yOf(index, files.length),
+          entry.findings > 1 ? 'kind-file multi' : 'kind-file',
+          entry.filePath,
+          `${entry.findings} finding(s) here`,
+          { type: 'file', filePath: entry.filePath },
+        ),
+      );
+    });
+
+    canvas.append(
+      root,
+      el('div', { class: 'graph-legend' }, [
+        el('span', {}, [el('i', { class: 'kind-finding' }), 'finding']),
+        el('span', {}, [el('i', { class: 'kind-source' }), 'source']),
+        el('span', {}, [el('i', { class: 'kind-sink' }), 'sink']),
+        el('span', {}, [el('i', { class: 'kind-file' }), 'file']),
+        el('span', {}, [el('i', { class: 'kind-file multi' }), 'file with other findings']),
+      ]),
+    );
+
+    info.append(
+      el('h3', { text: finding.title }),
+      el('p', { text: finding.remediation }),
+      el('h4', { text: 'Evidence' }),
+      el('ul', {}, finding.evidence.map((item) => el('li', { text: item }))),
+      el('h4', { text: 'Selected node' }),
+      el('dl', { class: 'kv' }, graphNodeRows(finding, steps, files, picked)),
+      el('pre', { class: 'graph-code', text: graphCode(finding) }),
+    );
   }
 
   /* ------------------------------------------------- plain-language summary */
@@ -711,13 +1103,7 @@
   function openPlainSummary() {
     if (!state.result) return;
     renderPlainSummary();
-    const modal = document.getElementById('plain-modal');
-    modal.hidden = false;
-    document.getElementById('plain-close').focus();
-  }
-
-  function closePlainSummary() {
-    document.getElementById('plain-modal').hidden = true;
+    showView('plain');
   }
 
   /* -------------------------------------------------------------- events */
@@ -1249,10 +1635,10 @@
     setFilesStatus(`${finding.title} — ${finding.filePath}:${finding.startLine}`, false);
   }
 
-  async function openFilesModal(relativePath, line) {
+  async function openFilesView(relativePath, line) {
     if (!state.result) return;
-    const modal = document.getElementById('files-modal');
     const root = state.result.rootDir;
+    showView('files');
 
     if (fileTree.loadedFor !== state.result) {
       setFilesStatus('listing files…', false);
@@ -1267,7 +1653,6 @@
       } catch (error) {
         clear(document.getElementById('files-tree'));
         setFilesStatus(error.message, true);
-        modal.hidden = false;
         return;
       }
     }
@@ -1276,12 +1661,7 @@
     clear(document.getElementById('files-view'));
     document.getElementById('files-view').append(el('p', { class: 'empty', text: 'Pick a file to see its code.' }));
     document.getElementById('files-open-finding').disabled = true;
-    modal.hidden = false;
     if (relativePath) await openFile(relativePath, line ?? null);
-  }
-
-  function closeFilesModal() {
-    document.getElementById('files-modal').hidden = true;
   }
 
   /* ------------------------------------------------------------- history */
@@ -1296,12 +1676,11 @@
   }
 
   function closeHistory() {
-    document.getElementById('history-modal').hidden = true;
+    backToFindings();
   }
 
   async function openHistory() {
-    const modal = document.getElementById('history-modal');
-    modal.hidden = false;
+    showView('history');
     clear(document.getElementById('history-list'));
     const pane = document.getElementById('history-diff');
     clear(pane);
@@ -1848,17 +2227,18 @@
       ({ command, mode } = ciCommand());
     } catch (error) {
       setStatus(error.message, true);
+      backToFindings();
       return;
     }
 
     document.getElementById('ci-command').value = command;
     document.getElementById('ci-workflow').value = ciWorkflow(command, mode);
     setCiStatus('written for the options on screen', false);
-    document.getElementById('ci-modal').hidden = false;
+    showView('share');
   }
 
   function closeCiSnippet() {
-    document.getElementById('ci-modal').hidden = true;
+    backToFindings();
   }
 
   async function copyCiSnippet(id, label) {
@@ -2074,19 +2454,18 @@
     state.savedView = Boolean(savedView);
     currentHistoryId = historyId ?? null;
 
-    document.getElementById('layout').hidden = false;
     document.getElementById('results-toolbar').hidden = false;
-    document.getElementById('plain-summary').disabled = false;
-    document.getElementById('files-button').disabled = false;
     document.getElementById('download').disabled = false;
     document.getElementById('download-sarif').disabled = false;
     document.getElementById('copy-markdown').disabled = false;
-    document.getElementById('ci-button').disabled = false;
     document.getElementById('download-report').disabled = false;
     renderSummary();
     renderFilters();
     renderFindings();
     renderDetail();
+    syncViewControls();
+    setScanControls(false);
+    showView('findings');
   }
 
   async function handleScan(event) {
@@ -2125,6 +2504,12 @@
   }
 
   async function init() {
+    renderViews();
+    showView('findings');
+
+    document.getElementById('scan-toggle').addEventListener('click', () => {
+      setScanControls(document.getElementById('scan-controls').hidden);
+    });
     document.getElementById('scan-form').addEventListener('submit', handleScan);
     document.getElementById('options-button').addEventListener('click', toggleOptions);
     document.getElementById('mode').addEventListener('change', syncOptionFields);
@@ -2135,22 +2520,16 @@
     document.getElementById('download-report').addEventListener('click', () => {
       void downloadReport();
     });
-    document.getElementById('plain-summary').addEventListener('click', openPlainSummary);
-    document.getElementById('files-button').addEventListener('click', () => {
-      void openFilesModal();
-    });
-    document.getElementById('files-close').addEventListener('click', closeFilesModal);
-    document.getElementById('files-done').addEventListener('click', closeFilesModal);
-    document.getElementById('files-modal').addEventListener('click', (event) => {
-      if (event.target.id === 'files-modal') closeFilesModal();
-    });
+    document.getElementById('files-close').addEventListener('click', backToFindings);
+    document.getElementById('files-done').addEventListener('click', backToFindings);
     document.getElementById('files-open-finding').addEventListener('click', () => {
       if (!filesFocusFinding) return;
-      state.selectedId = filesFocusFinding.id;
-      state.selectedStep = null;
-      renderFindings();
-      renderDetail();
-      closeFilesModal();
+      selectFinding(filesFocusFinding.id);
+      backToFindings();
+    });
+    document.getElementById('graph-back').addEventListener('click', backToFindings);
+    document.getElementById('graph-finding').addEventListener('change', (event) => {
+      if (event.target.value) selectFinding(event.target.value);
     });
     document.getElementById('decide-close').addEventListener('click', closeDecideModal);
     document.getElementById('decide-cancel').addEventListener('click', closeDecideModal);
@@ -2161,12 +2540,8 @@
     document.getElementById('decide-submit').addEventListener('click', () => {
       void submitDecision();
     });
-    document.getElementById('ci-button').addEventListener('click', openCiSnippet);
     document.getElementById('ci-close').addEventListener('click', closeCiSnippet);
     document.getElementById('ci-done').addEventListener('click', closeCiSnippet);
-    document.getElementById('ci-modal').addEventListener('click', (event) => {
-      if (event.target.id === 'ci-modal') closeCiSnippet();
-    });
     document.getElementById('ci-copy-command').addEventListener('click', () => {
       void copyCiSnippet('ci-command', 'command');
     });
@@ -2178,14 +2553,8 @@
     });
     document.getElementById('history-close').addEventListener('click', closeHistory);
     document.getElementById('history-done').addEventListener('click', closeHistory);
-    document.getElementById('history-modal').addEventListener('click', (event) => {
-      if (event.target.id === 'history-modal') closeHistory();
-    });
-    document.getElementById('plain-close').addEventListener('click', closePlainSummary);
-    document.getElementById('plain-done').addEventListener('click', closePlainSummary);
-    document.getElementById('plain-modal').addEventListener('click', (event) => {
-      if (event.target.id === 'plain-modal') closePlainSummary();
-    });
+    document.getElementById('plain-close').addEventListener('click', backToFindings);
+    document.getElementById('plain-done').addEventListener('click', backToFindings);
 
     document.getElementById('browse-button').addEventListener('click', openBrowser);
     document.getElementById('upload-button').addEventListener('click', () => {
@@ -2226,11 +2595,8 @@
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (browse.open) closeBrowser();
-      else if (!document.getElementById('plain-modal').hidden) closePlainSummary();
-      else if (!document.getElementById('files-modal').hidden) closeFilesModal();
-      else if (!document.getElementById('history-modal').hidden) closeHistory();
-      else if (!document.getElementById('ci-modal').hidden) closeCiSnippet();
       else if (!document.getElementById('decide-modal').hidden) closeDecideModal();
+      else if (state.view !== 'findings') backToFindings();
     });
 
     try {

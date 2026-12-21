@@ -7,227 +7,354 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark">PG</span>
-        <div>
-          <h1>ProofGate <span class="muted">console</span></h1>
-          <p class="tagline">Deterministic security gate &middot; exploit-verified findings</p>
+    <div class="app">
+      <aside class="nav">
+        <div class="brand">
+          <span class="brand-mark">PG</span>
+          <div>
+            <strong>ProofGate</strong>
+            <span class="brand-sub">security gate console</span>
+          </div>
         </div>
-      </div>
-      <div class="topbar-end">
-        <span id="engine-info" class="topbar-note">ProofGate engine &middot; local console</span>
-        <button
-          type="button"
-          class="ghost"
-          id="history-button"
-          title="Scans saved from earlier runs, and what changed between them"
-        >
-          Scan history
-        </button>
-      </div>
-    </header>
 
-    <form class="scan-bar" id="scan-form">
-      <div class="field grow">
-        <label for="root-dir">Repository</label>
-        <div class="field-row">
-          <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
-          <div class="field-actions">
+        <div class="nav-section">
+          <h2>Analysis</h2>
+          <div class="nav-list" id="nav-items"></div>
+        </div>
+
+        <div class="nav-section">
+          <h2>Repository</h2>
+          <div class="nav-list">
             <button
               type="button"
-              class="ghost"
-              id="locate-folder"
-              title="Pick a folder in the browser; the console finds its real path on this machine"
+              class="nav-item"
+              id="history-button"
+              title="Scans saved from earlier runs, and what changed between them"
             >
-              Choose folder&hellip;
-            </button>
-            <button
-              type="button"
-              class="ghost"
-              id="locate-file"
-              title="Pick a file in the browser; the folder containing it is used"
-            >
-              Choose file&hellip;
-            </button>
-            <button
-              type="button"
-              class="ghost"
-              id="upload-button"
-              title="Upload a whole folder from this computer into a temporary workspace"
-            >
-              Upload repo&hellip;
-            </button>
-            <button type="button" class="ghost" id="browse-button" title="Browse folders inside this page">
-              List&hellip;
+              Scan history
             </button>
           </div>
         </div>
-        <input type="file" id="locate-folder-input" webkitdirectory directory multiple hidden />
-        <input type="file" id="locate-file-input" hidden />
-        <input type="file" id="upload-input" webkitdirectory directory multiple hidden />
-      </div>
 
-      <div class="scan-end">
-        <button
-          type="button"
-          class="ghost"
-          id="options-button"
-          aria-expanded="false"
-          aria-controls="options-panel"
-          title="Choose which rules run, and the context window for staged and range scans"
-        >
-          Scan options
-        </button>
-
-        <label class="field narrow">
-          <span>Mode</span>
-          <select id="mode" name="mode">
-            <option value="full">full scan</option>
-            <option value="staged">staged diff</option>
-            <option value="range">range diff (base&hellip;head)</option>
-          </select>
-        </label>
-
-        <button type="submit" id="scan-button">Scan</button>
-      </div>
-    </form>
-
-    <section class="options-panel" id="options-panel" hidden>
-      <div class="options-group">
-        <h2>Rules to run</h2>
-        <p class="muted">A rule that is switched off is not run, so it reports nothing.</p>
-        <div class="rule-toggles" id="options-rules"></div>
-      </div>
-
-      <div class="options-group">
-        <h2>Context window</h2>
-        <p class="muted" id="options-context-note"></p>
-        <div class="options-fields" id="options-context-fields" hidden>
-          <label class="field narrow">
-            <span>Max files</span>
-            <input id="option-max-files" type="text" inputmode="numeric" placeholder="default" spellcheck="false" autocomplete="off" />
-          </label>
-          <label class="field narrow">
-            <span>Max depth</span>
-            <input id="option-max-depth" type="text" inputmode="numeric" placeholder="default" spellcheck="false" autocomplete="off" />
-          </label>
+        <div class="nav-foot">
+          <span class="local-chip">local &middot; this machine only</span>
+          <span id="engine-info">ProofGate engine &middot; deterministic rules</span>
         </div>
-      </div>
-
-      <div class="options-group" id="options-range" hidden>
-        <h2>Range</h2>
-        <div class="options-fields">
-          <label class="field narrow">
-            <span>Base ref</span>
-            <input id="option-base" type="text" placeholder="HEAD~1" spellcheck="false" autocomplete="off" />
-          </label>
-          <label class="field narrow">
-            <span>Head ref</span>
-            <input id="option-head" type="text" placeholder="HEAD" spellcheck="false" autocomplete="off" />
-          </label>
-        </div>
-        <p class="muted">
-          The engine runs <code>git diff base&hellip;head</code>. If git cannot answer, it falls back to a full
-          scan and the status line says so.
-        </p>
-      </div>
-    </section>
-
-    <form class="clone-bar" id="clone-form">
-      <div class="field grow">
-        <label for="clone-url">Or paste a link to a public repository</label>
-        <input
-          id="clone-url"
-          name="repoUrl"
-          type="text"
-          placeholder="https://github.com/owner/repo"
-          spellcheck="false"
-          autocomplete="off"
-        />
-      </div>
-      <button type="submit" id="clone-button">Clone &amp; scan</button>
-    </form>
-
-    <section class="quick-picks" id="quick-picks" hidden>
-      <span class="muted">Quick picks:</span>
-      <div id="fixture-list"></div>
-    </section>
-
-    <section class="status" id="status" hidden></section>
-
-    <section class="summary" id="summary" hidden></section>
-
-    <section class="results-toolbar" id="results-toolbar" hidden>
-      <div class="group">
-        <span class="label">Understand</span>
-        <div class="actions">
-          <button
-            type="button"
-            class="ghost"
-            id="plain-summary"
-            disabled
-            title="The same findings, in everyday words, still pointing at the file and line"
-          >
-            Explain in plain language
-          </button>
-          <button
-            type="button"
-            class="ghost"
-            id="files-button"
-            disabled
-            title="Browse the repository's files and see the problem lines in their code"
-          >
-            Browse files
-          </button>
-        </div>
-      </div>
-      <div class="group">
-        <span class="label">Export this scan</span>
-        <div class="actions">
-          <button type="button" class="ghost" id="download" disabled>Download JSON</button>
-          <button type="button" class="ghost" id="download-sarif" disabled>Download SARIF</button>
-          <button type="button" class="ghost" id="copy-markdown" disabled>Copy PR comment</button>
-          <button
-            type="button"
-            class="ghost"
-            id="download-report"
-            disabled
-            title="One self-contained HTML file: the plain-language summary with the styles inlined, no script"
-          >
-            Download HTML report
-          </button>
-        </div>
-      </div>
-      <div class="group">
-        <span class="label">Run in CI</span>
-        <div class="actions">
-          <button
-            type="button"
-            class="ghost"
-            id="ci-button"
-            disabled
-            title="A command and a GitHub Actions job that run a scan with the options on screen"
-          >
-            CI snippet
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <main class="layout" id="layout" hidden>
-      <aside class="sidebar">
-        <div class="filters" id="filters"></div>
-        <div class="findings-header">
-          <span id="findings-count">0 findings</span>
-        </div>
-        <ul class="findings" id="findings"></ul>
       </aside>
 
-      <section class="detail" id="detail">
-        <p class="empty">Select a finding to see its attack path.</p>
-      </section>
-    </main>
+      <div class="main">
+        <header class="topbar">
+          <div class="crumbs">
+            <h1 id="page-title">Findings</h1>
+            <p id="page-crumb">No scan yet</p>
+          </div>
+          <div class="topbar-end">
+            <button
+              type="button"
+              class="ghost mini"
+              id="scan-toggle"
+              aria-expanded="true"
+              aria-controls="scan-controls"
+              title="Show or hide the repository field, the scan options and the clone link"
+            >
+              Hide scan controls
+            </button>
+            <span class="topbar-note">Deterministic security gate &middot; exploit-verified findings</span>
+            <span class="avatar" aria-hidden="true">PG</span>
+          </div>
+        </header>
+
+        <div class="scan-controls" id="scan-controls">
+        <form class="scan-bar" id="scan-form">
+          <div class="field grow">
+            <label for="root-dir">Repository</label>
+            <div class="field-row">
+              <input id="root-dir" name="rootDir" type="text" spellcheck="false" autocomplete="off" />
+              <div class="field-actions">
+                <button
+                  type="button"
+                  class="ghost"
+                  id="locate-folder"
+                  title="Pick a folder in the browser; the console finds its real path on this machine"
+                >
+                  Choose folder&hellip;
+                </button>
+                <button
+                  type="button"
+                  class="ghost"
+                  id="locate-file"
+                  title="Pick a file in the browser; the folder containing it is used"
+                >
+                  Choose file&hellip;
+                </button>
+                <button
+                  type="button"
+                  class="ghost"
+                  id="upload-button"
+                  title="Upload a whole folder from this computer into a temporary workspace"
+                >
+                  Upload repo&hellip;
+                </button>
+                <button type="button" class="ghost" id="browse-button" title="Browse folders inside this page">
+                  List&hellip;
+                </button>
+              </div>
+            </div>
+            <input type="file" id="locate-folder-input" webkitdirectory directory multiple hidden />
+            <input type="file" id="locate-file-input" hidden />
+            <input type="file" id="upload-input" webkitdirectory directory multiple hidden />
+          </div>
+
+          <div class="scan-end">
+            <button
+              type="button"
+              class="ghost"
+              id="options-button"
+              aria-expanded="false"
+              aria-controls="options-panel"
+              title="Choose which rules run, and the context window for staged and range scans"
+            >
+              Scan options
+            </button>
+
+            <label class="field narrow">
+              <span>Mode</span>
+              <select id="mode" name="mode">
+                <option value="full">full scan</option>
+                <option value="staged">staged diff</option>
+                <option value="range">range diff (base&hellip;head)</option>
+              </select>
+            </label>
+
+            <button type="submit" id="scan-button">Scan</button>
+          </div>
+        </form>
+
+        <section class="options-panel" id="options-panel" hidden>
+          <div class="options-group">
+            <h2>Rules to run</h2>
+            <p class="muted">A rule that is switched off is not run, so it reports nothing.</p>
+            <div class="rule-toggles" id="options-rules"></div>
+          </div>
+
+          <div class="options-group">
+            <h2>Context window</h2>
+            <p class="muted" id="options-context-note"></p>
+            <div class="options-fields" id="options-context-fields" hidden>
+              <label class="field narrow">
+                <span>Max files</span>
+                <input id="option-max-files" type="text" inputmode="numeric" placeholder="default" spellcheck="false" autocomplete="off" />
+              </label>
+              <label class="field narrow">
+                <span>Max depth</span>
+                <input id="option-max-depth" type="text" inputmode="numeric" placeholder="default" spellcheck="false" autocomplete="off" />
+              </label>
+            </div>
+          </div>
+
+          <div class="options-group" id="options-range" hidden>
+            <h2>Range</h2>
+            <div class="options-fields">
+              <label class="field narrow">
+                <span>Base ref</span>
+                <input id="option-base" type="text" placeholder="HEAD~1" spellcheck="false" autocomplete="off" />
+              </label>
+              <label class="field narrow">
+                <span>Head ref</span>
+                <input id="option-head" type="text" placeholder="HEAD" spellcheck="false" autocomplete="off" />
+              </label>
+            </div>
+            <p class="muted">
+              The engine runs <code>git diff base&hellip;head</code>. If git cannot answer, it falls back to a full
+              scan and the status line says so.
+            </p>
+          </div>
+        </section>
+
+        <div class="scan-extra">
+        <form class="clone-bar" id="clone-form">
+          <div class="field grow">
+            <label for="clone-url">Or paste a link to a public repository</label>
+            <input
+              id="clone-url"
+              name="repoUrl"
+              type="text"
+              placeholder="https://github.com/owner/repo"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </div>
+          <button type="submit" id="clone-button">Clone &amp; scan</button>
+        </form>
+
+        <section class="quick-picks" id="quick-picks" hidden>
+          <span class="muted">Quick picks:</span>
+          <div id="fixture-list"></div>
+        </section>
+        </div>
+        </div>
+
+        <section class="status" id="status" hidden></section>
+
+        <section class="summary" id="summary" hidden></section>
+
+        <div class="view-bar">
+        <div class="tabs" id="view-tabs" role="tablist"></div>
+
+        <section class="results-toolbar" id="results-toolbar" hidden>
+          <div class="group">
+            <span class="label">Export this scan</span>
+            <div class="actions">
+              <button type="button" class="ghost" id="download" disabled>Download JSON</button>
+              <button type="button" class="ghost" id="download-sarif" disabled>Download SARIF</button>
+              <button type="button" class="ghost" id="copy-markdown" disabled>Copy PR comment</button>
+              <button
+                type="button"
+                class="ghost"
+                id="download-report"
+                disabled
+                title="One self-contained HTML file: the plain-language summary with the styles inlined, no script"
+              >
+                Download HTML report
+              </button>
+            </div>
+          </div>
+        </section>
+        </div>
+
+        <main class="layout" id="layout" hidden>
+          <aside class="sidebar">
+            <div class="filters" id="filters"></div>
+            <div class="findings-header">
+              <span id="findings-count">0 findings</span>
+            </div>
+            <ul class="findings" id="findings"></ul>
+          </aside>
+
+          <section class="detail" id="detail">
+            <p class="empty">Select a finding to see its attack path.</p>
+          </section>
+        </main>
+
+        <section class="view" id="view-graph" hidden>
+          <header class="view-head">
+            <h2>Attack graph</h2>
+            <div class="view-actions">
+              <label class="view-pick">
+                <span>Finding</span>
+                <select id="graph-finding"></select>
+              </label>
+              <button type="button" class="ghost" id="graph-back">Back to findings</button>
+            </div>
+          </header>
+
+          <div class="view-graph">
+            <div class="graph-canvas" id="graph-canvas"></div>
+            <aside class="graph-info" id="graph-info"></aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-files" hidden>
+          <header class="view-head">
+            <h2 id="files-title">Files in this repository</h2>
+            <div class="view-actions">
+              <button type="button" class="ghost" id="files-close">Back to findings</button>
+            </div>
+          </header>
+
+          <div class="files-body">
+            <aside class="files-tree" id="files-tree"></aside>
+            <section class="files-view" id="files-view">
+              <p class="empty">Pick a file to see its code.</p>
+            </section>
+          </div>
+
+          <footer class="view-foot">
+            <p class="files-status" id="files-status"></p>
+            <div class="files-actions">
+              <button type="button" class="ghost" id="files-open-finding" disabled>Open this finding</button>
+              <button type="button" id="files-done">Back to findings</button>
+            </div>
+          </footer>
+        </section>
+
+        <section class="view" id="view-plain" hidden>
+          <header class="view-head">
+            <h2 id="plain-title">What this scan found, in plain words</h2>
+            <div class="view-actions">
+              <button type="button" class="ghost" id="plain-close">Back to findings</button>
+            </div>
+          </header>
+
+          <div class="plain-body" id="plain-body"></div>
+
+          <footer class="view-foot">
+            <p class="files-status">Fixed wording: the findings are the scan result, nothing added, left out or re-graded.</p>
+            <div class="files-actions">
+              <button type="button" id="plain-done">Back to findings</button>
+            </div>
+          </footer>
+        </section>
+
+        <section class="view" id="view-history" hidden>
+          <header class="view-head">
+            <h2 id="history-title">Saved scans for this repository</h2>
+            <div class="view-actions">
+              <button type="button" class="ghost" id="history-close">Back to findings</button>
+            </div>
+          </header>
+
+          <div class="history-body">
+            <aside class="history-list" id="history-list"></aside>
+            <section class="history-diff" id="history-diff"></section>
+          </div>
+
+          <footer class="view-foot">
+            <p class="files-status" id="history-status"></p>
+            <div class="files-actions">
+              <button type="button" id="history-done">Back to findings</button>
+            </div>
+          </footer>
+        </section>
+
+        <section class="view" id="view-share" hidden>
+          <header class="view-head">
+            <h2 id="ci-title">Run this scan in CI</h2>
+            <div class="view-actions">
+              <button type="button" class="ghost" id="ci-close">Back to findings</button>
+            </div>
+          </header>
+
+          <div class="ci-body">
+            <h3>Command</h3>
+            <p class="muted">
+              <code>proofgate scan</code> analyses the directory it runs in, so run it from the repository root. It
+              exits 1 when the gate blocks and 0 when it does not.
+            </p>
+            <textarea id="ci-command" class="ci-code" rows="3" wrap="off" readonly spellcheck="false"></textarea>
+
+            <h3>GitHub Actions</h3>
+            <textarea id="ci-workflow" class="ci-code" rows="18" wrap="off" readonly spellcheck="false"></textarea>
+
+            <p class="muted">
+              ProofGate is not published to a registry: build it from a checkout
+              (<code>pnpm install &amp;&amp; pnpm build</code>) or use your own install and put
+              <code>proofgate</code> on the PATH. Both snippets are written for the options on screen; this console
+              has not run the workflow.
+            </p>
+          </div>
+
+          <footer class="view-foot">
+            <p class="files-status" id="ci-status"></p>
+            <div class="files-actions">
+              <button type="button" class="ghost" id="ci-copy-command">Copy command</button>
+              <button type="button" class="ghost" id="ci-copy-workflow">Copy workflow</button>
+              <button type="button" id="ci-done">Back to findings</button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </div>
 
     <div class="modal" id="browse-modal" hidden role="dialog" aria-modal="true" aria-labelledby="browse-title">
       <div class="modal-card">
@@ -252,103 +379,6 @@
       </div>
     </div>
 
-    <div class="modal" id="plain-modal" hidden role="dialog" aria-modal="true" aria-labelledby="plain-title">
-      <div class="modal-card plain-card">
-        <header class="modal-head">
-          <h2 id="plain-title">What this scan found, in plain words</h2>
-          <button type="button" class="ghost" id="plain-close" aria-label="Close the plain-language summary">&times;</button>
-        </header>
-
-        <div class="plain-body" id="plain-body"></div>
-
-        <footer class="modal-foot">
-          <button type="button" id="plain-done">Close</button>
-        </footer>
-      </div>
-    </div>
-
-    <div class="modal" id="files-modal" hidden role="dialog" aria-modal="true" aria-labelledby="files-title">
-      <div class="modal-card files-card">
-        <header class="modal-head">
-          <h2 id="files-title">Files in this repository</h2>
-          <button type="button" class="ghost" id="files-close" aria-label="Close the file browser">&times;</button>
-        </header>
-
-        <div class="files-body">
-          <aside class="files-tree" id="files-tree"></aside>
-          <section class="files-view" id="files-view">
-            <p class="empty">Pick a file to see its code.</p>
-          </section>
-        </div>
-
-        <footer class="modal-foot">
-          <p class="files-status" id="files-status"></p>
-          <div class="files-actions">
-            <button type="button" class="ghost" id="files-open-finding" disabled>Open this finding</button>
-            <button type="button" id="files-done">Close</button>
-          </div>
-        </footer>
-      </div>
-    </div>
-
-    <div class="modal" id="history-modal" hidden role="dialog" aria-modal="true" aria-labelledby="history-title">
-      <div class="modal-card history-card">
-        <header class="modal-head">
-          <h2 id="history-title">Saved scans for this repository</h2>
-          <button type="button" class="ghost" id="history-close" aria-label="Close the scan history">&times;</button>
-        </header>
-
-        <div class="history-body">
-          <aside class="history-list" id="history-list"></aside>
-          <section class="history-diff" id="history-diff"></section>
-        </div>
-
-        <footer class="modal-foot">
-          <p class="files-status" id="history-status"></p>
-          <div class="files-actions">
-            <button type="button" id="history-done">Close</button>
-          </div>
-        </footer>
-      </div>
-    </div>
-
-    <div class="modal" id="ci-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ci-title">
-      <div class="modal-card ci-card">
-        <header class="modal-head">
-          <h2 id="ci-title">Run this scan in CI</h2>
-          <button type="button" class="ghost" id="ci-close" aria-label="Close the CI snippet">&times;</button>
-        </header>
-
-        <div class="ci-body">
-          <h3>Command</h3>
-          <p class="muted">
-            <code>proofgate scan</code> analyses the directory it runs in, so run it from the repository
-            root. It exits 1 when the gate blocks and 0 when it does not.
-          </p>
-          <textarea id="ci-command" class="ci-code" rows="3" wrap="off" readonly spellcheck="false"></textarea>
-
-          <h3>GitHub Actions</h3>
-          <textarea id="ci-workflow" class="ci-code" rows="18" wrap="off" readonly spellcheck="false"></textarea>
-
-          <p class="muted">
-            ProofGate is not published to a registry: build it from a checkout
-            (<code>pnpm install &amp;&amp; pnpm build</code>) or use your own install and put
-            <code>proofgate</code> on the PATH. Both snippets are written for the options on screen; this
-            console has not run the workflow.
-          </p>
-        </div>
-
-        <footer class="modal-foot">
-          <p class="files-status" id="ci-status"></p>
-          <div class="files-actions">
-            <button type="button" class="ghost" id="ci-copy-command">Copy command</button>
-            <button type="button" class="ghost" id="ci-copy-workflow">Copy workflow</button>
-            <button type="button" id="ci-done">Close</button>
-          </div>
-        </footer>
-      </div>
-    </div>
-
     <div class="modal" id="decide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="decide-title">
       <div class="modal-card decide-card">
         <header class="modal-head">
@@ -359,10 +389,10 @@
         <div class="decide-body">
           <p class="decide-finding" id="decide-finding"></p>
           <p class="muted">
-            This writes into the repository: the decision is added to <code id="decide-file"></code>, the
-            same file <code>proofgate decide</code> writes. The finding still appears in later scans, as
-            PASS, while the code stays structurally identical; change the structure and the decision
-            suspends itself and the finding resurfaces.
+            This writes into the repository: the decision is added to <code id="decide-file"></code>, the same file
+            <code>proofgate decide</code> writes. The finding still appears in later scans, as PASS, while the code
+            stays structurally identical; change the structure and the decision suspends itself and the finding
+            resurfaces.
           </p>
 
           <label class="field">
@@ -375,8 +405,8 @@
             </select>
           </label>
           <p class="muted">
-            The first three accept the finding. <em>fixed</em> claims a repair instead, so the finding
-            resurfaces while it is still produced.
+            The first three accept the finding. <em>fixed</em> claims a repair instead, so the finding resurfaces while
+            it is still produced.
           </p>
 
           <label class="field">

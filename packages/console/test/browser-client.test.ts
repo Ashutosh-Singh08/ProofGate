@@ -142,6 +142,7 @@ function buildDocument(ids: string[]): { document: any; registry: Map<string, Fa
   const document = {
     body,
     createElement: (tag: string) => new FakeNode(tag),
+    createElementNS: (_namespace: string, tag: string) => new FakeNode(tag),
     createTextNode: (text: string) => {
       const node = new FakeNode('#text', true);
       node.textContent = text;
@@ -229,6 +230,13 @@ function mount(baseUrl: string): Harness {
       return node;
     },
   };
+}
+
+/** The tab of a view, by its label: the tab row is the way into every view. */
+function viewTab(harness: Harness, label: string): FakeNode {
+  const node = harness.get('view-tabs').children.find((child) => child.children[0]?.textContent === label);
+  if (!node) throw new Error(`no tab called ${label}`);
+  return node;
 }
 
 async function until(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
@@ -618,15 +626,16 @@ describe('console client (plain-language summary)', () => {
   }
 
   it('stays disabled until a scan has finished', () => {
-    expect(vulnerableHarness.get('plain-summary').disabled).toBe(true);
+    expect(viewTab(vulnerableHarness, 'Plain language').disabled).toBe(true);
   });
 
   it('gives the verdict in words, keeps every finding and points at each file and line', async () => {
     await scan(vulnerableHarness);
-    expect(vulnerableHarness.get('plain-summary').disabled).toBe(false);
+    expect(viewTab(vulnerableHarness, 'Plain language').disabled).toBe(false);
 
-    vulnerableHarness.get('plain-summary').dispatch('click');
-    expect(vulnerableHarness.get('plain-modal').hidden).toBe(false);
+    viewTab(vulnerableHarness, 'Plain language').dispatch('click');
+    expect(vulnerableHarness.get('view-plain').hidden).toBe(false);
+    expect(vulnerableHarness.get('layout').hidden).toBe(true);
 
     const body = vulnerableHarness.get('plain-body');
     expect(withClass(body, 'plain-verdict-headline')[0]!.textContent).toBe('Do not ship this yet');
@@ -658,14 +667,15 @@ describe('console client (plain-language summary)', () => {
     expect(withClass(body, 'plain-group').some((node) => node.textContent.startsWith('Critical'))).toBe(true);
   });
 
-  it('closes with the button', () => {
+  it('goes back to the findings with the button', () => {
     vulnerableHarness.get('plain-done').dispatch('click');
-    expect(vulnerableHarness.get('plain-modal').hidden).toBe(true);
+    expect(vulnerableHarness.get('view-plain').hidden).toBe(true);
+    expect(vulnerableHarness.get('layout').hidden).toBe(false);
   });
 
   it('says so plainly when a scan found nothing', async () => {
     await scan(safeHarness);
-    safeHarness.get('plain-summary').dispatch('click');
+    viewTab(safeHarness, 'Plain language').dispatch('click');
 
     const body = safeHarness.get('plain-body');
     expect(withClass(body, 'plain-verdict-headline')[0]!.textContent).toBe('No blocking problems found');
@@ -772,19 +782,20 @@ describe('console client (files view)', () => {
   }
 
   it('lists the repository files and marks the ones with problems', async () => {
-    expect(harness.get('files-button').disabled).toBe(true);
+    expect(viewTab(harness, 'Files').disabled).toBe(true);
 
     harness.get('scan-form').dispatch('submit');
     await until(() => harness.get('layout').hidden === false, 60_000);
-    expect(harness.get('files-button').disabled).toBe(false);
+    expect(viewTab(harness, 'Files').disabled).toBe(false);
 
-    harness.get('files-button').dispatch('click');
+    viewTab(harness, 'Files').dispatch('click');
     await until(() => withClass(harness.get('files-tree'), 'tree-file').length > 0);
 
     expect(withClass(harness.get('files-tree'), 'tree-file').length).toBeGreaterThan(5);
     expect(markedFiles().length).toBeGreaterThan(0);
     expect(harness.get('files-status').textContent).toContain('with problems');
-    expect(harness.get('files-modal').hidden).toBe(false);
+    expect(harness.get('view-files').hidden).toBe(false);
+    expect(harness.get('layout').hidden).toBe(true);
   });
 
   it('shows a file with the problem lines marked, and opens the finding from it', async () => {
@@ -801,7 +812,8 @@ describe('console client (files view)', () => {
     expect(harness.get('files-open-finding').disabled).toBe(false);
 
     harness.get('files-open-finding').dispatch('click');
-    expect(harness.get('files-modal').hidden).toBe(true);
+    expect(harness.get('view-files').hidden).toBe(true);
+    expect(harness.get('layout').hidden).toBe(false);
   });
 
   it('jumps to the line of the selected finding from the detail panel', async () => {
@@ -810,7 +822,7 @@ describe('console client (files view)', () => {
 
     button!.dispatch('click');
     await until(
-      () => harness.get('files-modal').hidden === false && withClass(harness.get('files-view'), 'code-line').length > 0,
+      () => harness.get('view-files').hidden === false && withClass(harness.get('files-view'), 'code-line').length > 0,
     );
 
     const focused = withClass(harness.get('files-view'), 'code-line').filter((node) => node.className.includes('focus'));
@@ -854,7 +866,7 @@ describe('console client (scan history)', () => {
 
   async function openHistory(): Promise<void> {
     harness.get('history-button').dispatch('click');
-    await until(() => harness.get('history-modal').hidden === false);
+    await until(() => harness.get('view-history').hidden === false);
     // The list holds either rows or the "nothing saved" note; both mean the list is rendered.
     await until(() => harness.get('history-list').children.length > 0, 20_000);
   }
@@ -919,7 +931,7 @@ describe('console client (scan history)', () => {
     await openHistory();
     rowButtons()[3]!.dispatch('click'); // open the middle scan
 
-    await until(() => harness.get('history-modal').hidden === true, 20_000);
+    await until(() => harness.get('view-history').hidden === true, 20_000);
     expect(harness.get('status').textContent).toContain('opened the scan saved on');
     expect(harness.get('layout').hidden).toBe(false);
     expect(harness.get('findings-count').textContent).toBeTruthy();
@@ -1126,7 +1138,8 @@ describe('console client (CI snippet)', () => {
     for (const id of ['option-max-files', 'option-max-depth', 'option-base', 'option-head']) {
       harness.get(id).value = '';
     }
-    harness.get('ci-modal').hidden = true;
+    harness.get('view-share').hidden = true;
+    harness.get('layout').hidden = false;
   });
 
   function switchOff(ruleId: string): void {
@@ -1141,15 +1154,15 @@ describe('console client (CI snippet)', () => {
   }
 
   it('offers the snippet only after a scan and writes it for the options on screen', async () => {
-    expect(harness.get('ci-button').disabled).toBe(true);
+    expect(viewTab(harness, 'CI snippet').disabled).toBe(true);
 
     harness.get('status').textContent = '';
     harness.get('scan-form').dispatch('submit');
     await until(() => harness.get('scan-button').disabled === false && harness.get('status').textContent.startsWith('scanned'), 60_000);
-    expect(harness.get('ci-button').disabled).toBe(false);
+    expect(viewTab(harness, 'CI snippet').disabled).toBe(false);
 
-    harness.get('ci-button').dispatch('click');
-    expect(harness.get('ci-modal').hidden).toBe(false);
+    viewTab(harness, 'CI snippet').dispatch('click');
+    expect(harness.get('view-share').hidden).toBe(false);
 
     const command = harness.get('ci-command').value;
     expect(command).toBe(
@@ -1174,8 +1187,8 @@ describe('console client (CI snippet)', () => {
     harness.get('option-max-files').value = '25';
     harness.get('option-max-depth').value = '3';
 
-    harness.get('ci-button').dispatch('click');
-    expect(harness.get('ci-modal').hidden).toBe(false);
+    viewTab(harness, 'CI snippet').dispatch('click');
+    expect(harness.get('view-share').hidden).toBe(false);
 
     const command = harness.get('ci-command').value;
     expect(command).toContain('--range --base origin/main --head HEAD');
@@ -1190,14 +1203,14 @@ describe('console client (CI snippet)', () => {
     harness.get('mode').dispatch('change');
     harness.get('option-base').value = '--upload-pack=touch /tmp/x';
 
-    harness.get('ci-button').dispatch('click');
-    expect(harness.get('ci-modal').hidden).toBe(true);
+    viewTab(harness, 'CI snippet').dispatch('click');
+    expect(harness.get('view-share').hidden).toBe(true);
     expect(harness.get('status').textContent).toContain('not a plain git ref');
     expect(harness.get('ci-command').value).toBe('');
   });
 
   it('says how to copy when the clipboard is not available, and closes', async () => {
-    harness.get('ci-button').dispatch('click');
+    viewTab(harness, 'CI snippet').dispatch('click');
     harness.get('ci-copy-command').dispatch('click');
     await until(() => harness.get('ci-status').textContent.includes('clipboard unavailable'));
     expect(harness.get('ci-status').textContent).toContain('Ctrl+C');
@@ -1206,7 +1219,7 @@ describe('console client (CI snippet)', () => {
     await until(() => harness.get('ci-status').textContent.includes('the workflow is selected'));
 
     harness.document.dispatchDocument('keydown', { key: 'Escape' });
-    expect(harness.get('ci-modal').hidden).toBe(true);
+    expect(harness.get('view-share').hidden).toBe(true);
   });
 });
 
@@ -1387,5 +1400,162 @@ describe('console client (accept with reason)', () => {
 
     harness.document.dispatchDocument('keydown', { key: 'Escape' });
     expect(harness.get('decide-modal').hidden).toBe(true);
+  });
+});
+
+describe('console client (shell, views and attack graph)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    started = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+  });
+
+  function withClass(node: FakeNode, className: string): FakeNode[] {
+    const found: FakeNode[] = [];
+    for (const child of node.children) {
+      if (child.className.split(/\s+/).includes(className)) found.push(child);
+      found.push(...withClass(child, className));
+    }
+    return found;
+  }
+
+  /** The tab of a view, by its label. */
+  function tab(label: string): FakeNode {
+    const node = harness.get('view-tabs').children.find((child) => child.children[0]?.textContent === label);
+    if (!node) throw new Error(`no tab called ${label}`);
+    return node;
+  }
+
+  it('lists the views in the sidebar and the tab row, out of reach until a scan', () => {
+    expect(harness.get('nav-items').children.length).toBe(5);
+    expect(harness.get('view-tabs').children.length).toBe(5);
+    expect(harness.get('nav-items').children.map((node) => node.disabled)).toEqual([true, true, true, true, true]);
+    expect(harness.get('nav-count').textContent).toBe('0');
+    expect(harness.get('page-title').textContent).toBe('Findings');
+    expect(harness.get('page-crumb').textContent).toContain('No scan yet');
+  });
+
+  it('enables the views after a scan and counts the findings in the sidebar', async () => {
+    harness.get('status').textContent = '';
+    harness.get('scan-form').dispatch('submit');
+    await until(
+      () => harness.get('scan-button').disabled === false && harness.get('status').textContent.startsWith('scanned'),
+      60_000,
+    );
+
+    expect(harness.get('nav-items').children.map((node) => node.disabled)).toEqual([false, false, false, false, false]);
+    expect(harness.get('nav-count').textContent).toBe('21');
+    expect(harness.get('page-crumb').textContent).toContain('21 finding(s)');
+    expect(withClass(harness.get('nav-items'), 'nav-item').some((node) => node.className.includes('active'))).toBe(true);
+  });
+
+  it('shows one view at a time and names it in the breadcrumb', () => {
+    tab('Attack graph').dispatch('click');
+
+    expect(harness.get('page-title').textContent).toBe('Attack graph');
+    expect(harness.get('view-graph').hidden).toBe(false);
+    expect(harness.get('layout').hidden).toBe(true);
+    expect(harness.get('view-files').hidden).toBe(true);
+    expect(harness.get('view-plain').hidden).toBe(true);
+    expect(harness.get('view-history').hidden).toBe(true);
+    expect(harness.get('view-share').hidden).toBe(true);
+
+    tab('Findings').dispatch('click');
+    expect(harness.get('layout').hidden).toBe(false);
+    expect(harness.get('view-graph').hidden).toBe(true);
+  });
+
+  /** The drawn graph, without the legend that sits under it. */
+  function graphSvg(): FakeNode {
+    const node = harness.get('graph-canvas').find('svg')[0];
+    if (!node) throw new Error('no graph was drawn');
+    return node;
+  }
+
+  /** Picks the first finding of the list whose attack path reaches a sink. */
+  function pickFindingWithASink(): void {
+    const select = harness.get('graph-finding');
+    for (const option of select.find('option')) {
+      select.value = option.getAttribute('value')!;
+      select.dispatch('change');
+      if (withClass(graphSvg(), 'kind-sink').length > 0) return;
+    }
+    throw new Error(
+      `no finding of this scan reaches a sink; last graph had ${graphSvg().find('g').map((node) => node.className).join(' / ')} (${select.find('option').length} options)`,
+    );
+  }
+
+  it('draws the attack path of the selected finding as a node graph', () => {
+    tab('Attack graph').dispatch('click');
+    pickFindingWithASink();
+
+    const canvas = graphSvg();
+    const nodes = canvas.find('g');
+    // The finding, its steps and the files those steps touch.
+    expect(nodes.length).toBeGreaterThanOrEqual(3);
+    expect(withClass(canvas, 'kind-finding').length).toBe(1);
+    expect(withClass(canvas, 'kind-source').length).toBeGreaterThan(0);
+    expect(withClass(canvas, 'kind-file').length).toBeGreaterThan(0);
+    expect(withClass(canvas, 'g-edge').length).toBeGreaterThan(0);
+
+    const info = harness.get('graph-info');
+    expect(info.find('h3')[0]!.textContent.length).toBeGreaterThan(0);
+    expect(info.find('li').length).toBeGreaterThan(0);
+    // The code box carries the id, the place and the rule of the finding on screen.
+    const code = info.find('pre')[0]!.textContent;
+    expect(code).toContain('location  ');
+    expect(code).toContain('rule      ');
+    expect(code).toContain('id        ');
+  });
+
+  it('reads the node that is clicked', () => {
+    tab('Attack graph').dispatch('click');
+    pickFindingWithASink();
+
+    const sink = withClass(graphSvg(), 'kind-sink')[0]!;
+    sink.dispatch('click');
+
+    expect(withClass(graphSvg(), 'selected').length).toBe(1);
+    const rows = harness.get('graph-info').find('dt').map((node) => node.textContent);
+    expect(rows).toContain('detail');
+    expect(rows).toContain('symbol');
+  });
+
+  it('goes back to the findings with the button and with Escape', () => {
+    harness.get('graph-back').dispatch('click');
+    expect(harness.get('layout').hidden).toBe(false);
+    expect(harness.get('view-graph').hidden).toBe(true);
+
+    tab('Plain language').dispatch('click');
+    expect(harness.get('view-plain').hidden).toBe(false);
+
+    harness.document.dispatchDocument('keydown', { key: 'Escape' });
+    expect(harness.get('view-plain').hidden).toBe(true);
+    expect(harness.get('layout').hidden).toBe(false);
+  });
+
+  it('switches the graph to the finding picked in the view', () => {
+    tab('Attack graph').dispatch('click');
+
+    const select = harness.get('graph-finding');
+    const options = select.find('option');
+    expect(options.length).toBe(21);
+    const other = options.find((option) => option.getAttribute('value') !== select.value)!;
+    const value = other.getAttribute('value')!;
+
+    select.value = value;
+    select.dispatch('change');
+
+    // The code box names the finding that is now drawn.
+    expect(harness.get('graph-info').find('pre')[0]!.textContent).toContain(value);
+    expect(harness.get('graph-canvas').find('g').length).toBeGreaterThanOrEqual(1);
   });
 });
