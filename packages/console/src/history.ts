@@ -75,9 +75,16 @@ function toEntry(id: string, savedAt: string, result: ScanResult): HistoryEntry 
   };
 }
 
-export function createHistoryStore(
-  baseDir: string = path.join(os.homedir(), '.proofgate', 'console-scans'),
-): HistoryStore {
+/**
+ * Opens the store of saved scans.
+ *
+ * `baseDir` wins; otherwise `PROOFGATE_CONSOLE_SCANS_DIR`, otherwise
+ * `~/.proofgate/console-scans`.
+ */
+export function createHistoryStore(requested?: string): HistoryStore {
+  const configured = (process.env.PROOFGATE_CONSOLE_SCANS_DIR ?? '').trim();
+  const baseDir =
+    requested ?? (configured.length > 0 ? configured : path.join(os.homedir(), '.proofgate', 'console-scans'));
   fs.mkdirSync(baseDir, { recursive: true });
 
   function fileFor(id: string): string {

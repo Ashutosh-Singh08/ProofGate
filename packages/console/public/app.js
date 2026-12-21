@@ -1483,6 +1483,103 @@
     if (listed === 0) pane.append(el('p', { class: 'empty', text: 'Nothing changed between the two scans.' }));
   }
 
+  /* -------------------------------------------------------- scan options */
+
+  const options = { open: false, disabledRules: new Set() };
+
+  function renderOptionRules() {
+    const container = document.getElementById('options-rules');
+    clear(container);
+    const rules = state.meta?.rules ?? [];
+    if (rules.length === 0) {
+      container.append(el('p', { class: 'muted', text: 'The rule list is not available yet.' }));
+      return;
+    }
+
+    for (const rule of rules) {
+      const enabled = !options.disabledRules.has(rule.id);
+      const checkbox = el('input', { type: 'checkbox' });
+      checkbox.checked = enabled;
+      const label = el('label', { class: enabled ? 'toggle' : 'toggle off', title: `${rule.cwe} — ${rule.description}` }, [
+        checkbox,
+        rule.id,
+      ]);
+      // The label is restyled in place: rebuilding the list would take the focus off the box
+      // the user is working through with the keyboard.
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) options.disabledRules.delete(rule.id);
+        else options.disabledRules.add(rule.id);
+        label.className = checkbox.checked ? 'toggle' : 'toggle off';
+        updateOptionsLabel();
+      });
+      container.append(label);
+    }
+  }
+
+  /** The context caps only mean something when there is a diff to grow a window from. */
+  function syncOptionFields() {
+    const mode = document.getElementById('mode').value;
+    const usesWindow = mode === 'staged' || mode === 'range';
+    document.getElementById('options-context-fields').hidden = !usesWindow;
+    document.getElementById('options-range').hidden = mode !== 'range';
+    document.getElementById('options-context-note').textContent = usesWindow
+      ? 'How far the engine follows imports from the changed files. Leave empty to use the default.'
+      : 'A full scan reads every file, so these caps only apply to staged and range scans.';
+  }
+
+  function updateOptionsLabel() {
+    const off = options.disabledRules.size;
+    document.getElementById('options-button').textContent =
+      off > 0 ? `Scan options (${off} rule${off === 1 ? '' : 's'} off)` : 'Scan options';
+  }
+
+  function toggleOptions() {
+    options.open = !options.open;
+    document.getElementById('options-panel').hidden = !options.open;
+    document.getElementById('options-button').setAttribute('aria-expanded', String(options.open));
+  }
+
+  function readOptionNumber(id, label, max) {
+    const raw = document.getElementById(id).value.trim();
+    if (raw === '') return undefined;
+    const value = Number(raw);
+    if (!/^[0-9]+$/.test(raw) || value < 1 || value > max) {
+      throw new Error(`${label} must be a whole number between 1 and ${max}`);
+    }
+    return value;
+  }
+
+  /** What the Scan button sends; throws with a readable message when an option is not usable. */
+  function buildScanPayload() {
+    const payload = {
+      rootDir: document.getElementById('root-dir').value.trim(),
+      mode: document.getElementById('mode').value,
+    };
+
+    const rules = state.meta?.rules ?? [];
+    if (rules.length > 0 && options.disabledRules.size > 0) {
+      const chosen = rules.map((rule) => rule.id).filter((id) => !options.disabledRules.has(id));
+      if (chosen.length === 0) throw new Error('every rule is switched off — switch at least one on');
+      payload.onlyRules = chosen;
+    }
+
+    if (payload.mode !== 'full') {
+      const maxFiles = readOptionNumber('option-max-files', 'Max files', 5000);
+      const maxDepth = readOptionNumber('option-max-depth', 'Max depth', 64);
+      if (maxFiles !== undefined) payload.maxFiles = maxFiles;
+      if (maxDepth !== undefined) payload.maxDepth = maxDepth;
+    }
+
+    if (payload.mode === 'range') {
+      const base = document.getElementById('option-base').value.trim();
+      const head = document.getElementById('option-head').value.trim();
+      if (base) payload.baseRef = base;
+      if (head) payload.headRef = head;
+    }
+
+    return payload;
+  }
+
   /* --------------------------------------------------------------- clone */
 
   function formatBytes(bytes) {
@@ -1697,19 +1794,29 @@
   async function handleScan(event) {
     event.preventDefault();
     const button = document.getElementById('scan-button');
-    const rootDir = document.getElementById('root-dir').value.trim();
-    const mode = document.getElementById('mode').value;
+
+    let payload;
+    try {
+      payload = buildScanPayload();
+    } catch (error) {
+      setStatus(error.message, true);
+      return;
+    }
 
     button.disabled = true;
-    setStatus(`scanning ${rootDir} (${mode})…`, false);
+    setStatus(`scanning ${payload.rootDir} (${payload.mode})…`, false);
 
     try {
-      const payload = { rootDir, mode };
       const body = await runScan(payload);
       const result = body.result;
       showResult(result, payload, body.historyId, false);
+      // The engine falls back to a full scan when git cannot give the diff; say so.
+      const fellBack =
+        result.mode !== payload.mode
+          ? ` — git could not give the ${payload.mode} diff, so this was a full scan`
+          : '';
       setStatus(
-        `scanned ${result.filesRead}/${result.filesTotal} files in ${result.durationMs} ms — ${result.findings.length} finding(s)`,
+        `scanned ${result.filesRead}/${result.filesTotal} files in ${result.durationMs} ms — ${result.findings.length} finding(s)${fellBack}`,
         false,
       );
     } catch (error) {
@@ -1721,6 +1828,8 @@
 
   async function init() {
     document.getElementById('scan-form').addEventListener('submit', handleScan);
+    document.getElementById('options-button').addEventListener('click', toggleOptions);
+    document.getElementById('mode').addEventListener('change', syncOptionFields);
     document.getElementById('clone-form').addEventListener('submit', cloneFromUrl);
     document.getElementById('download').addEventListener('click', downloadJson);
     document.getElementById('download-sarif').addEventListener('click', downloadSarif);
@@ -1804,6 +1913,9 @@
       state.meta = await loadMeta();
       document.getElementById('root-dir').value = state.meta.defaultRoot ?? '';
       renderQuickPicks();
+      renderOptionRules();
+      syncOptionFields();
+      updateOptionsLabel();
       setStatus('ready — press Scan', false);
     } catch (error) {
       setStatus(`could not reach the engine: ${error.message}`, true);

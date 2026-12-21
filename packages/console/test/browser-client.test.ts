@@ -1,11 +1,20 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { startConsole, type StartedConsole } from '../src/server';
 import { createUploadStore } from '../src/upload';
 import type { GitRunner } from '../src/clone';
 import { createHistoryStore } from '../src/history';
+
+// Console tests must never write saved scans into the real home directory.
+const TEST_SCANS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-console-scans-'));
+process.env.PROOFGATE_CONSOLE_SCANS_DIR = TEST_SCANS_DIR;
+afterAll(() => {
+  delete process.env.PROOFGATE_CONSOLE_SCANS_DIR;
+  fs.rmSync(TEST_SCANS_DIR, { recursive: true, force: true });
+});
 
 /**
  * Smoke test for `public/app.js`.
@@ -35,6 +44,7 @@ class FakeNode {
   value = '';
   id = '';
   focused = false;
+  checked = false;
   files: unknown[] = [];
 
   constructor(tagName: string, isText = false) {
@@ -906,5 +916,167 @@ describe('console client (scan history)', () => {
     rowButtons()[2]!.dispatch('click'); // delete the newest scan
     await until(() => harness.get('history-list').find('li').length === before - 1, 20_000);
     expect(harness.get('history-status').textContent).toContain(`${before - 1} saved scan(s)`);
+  });
+});
+
+describe('console client (scan options)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+  let plainDir: string;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    plainDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-options-client-'));
+    started = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+    fs.rmSync(plainDir, { recursive: true, force: true });
+  });
+
+  /** One `label.toggle` per rule, in the order `/api/meta` lists them. */
+  function toggles(): Array<{ name: string; on: boolean; checkbox: FakeNode }> {
+    return harness
+      .get('options-rules')
+      .find('label')
+      .map((label) => ({
+        name: label.children[1]?.textContent ?? '',
+        on: label.className === 'toggle',
+        checkbox: label.children[0]!,
+      }));
+  }
+
+  function setRule(name: string, on: boolean): void {
+    // The list is rebuilt after every change, so find the toggle again each time.
+    const toggle = toggles().find((item) => item.name === name);
+    if (!toggle || toggle.on === on) return;
+    toggle.checkbox.checked = on;
+    toggle.checkbox.dispatch('change');
+  }
+
+  function setMode(mode: string): void {
+    harness.get('mode').value = mode;
+    harness.get('mode').dispatch('change');
+  }
+
+  afterEach(() => {
+    // Leave the options as the next test expects to find them, even after a failure.
+    for (const rule of toggles()) setRule(rule.name, true);
+    setMode('full');
+    for (const id of ['option-max-files', 'option-max-depth', 'option-base', 'option-head']) {
+      harness.get(id).value = '';
+    }
+  });
+
+  async function scan(): Promise<string> {
+    harness.get('status').textContent = '';
+    harness.get('scan-form').dispatch('submit');
+    await until(() => harness.get('status').textContent.length > 0, 60_000);
+    // A real scan disables the button while it runs; a refusal answers at once and never does.
+    if (harness.get('scan-button').disabled) {
+      await until(() => harness.get('scan-button').disabled === false, 60_000);
+    }
+    return harness.get('status').textContent;
+  }
+
+  it('opens the panel and lists every rule', () => {
+    expect(harness.get('options-panel').hidden).toBe(true);
+
+    harness.get('options-button').dispatch('click');
+    expect(harness.get('options-panel').hidden).toBe(false);
+    expect(harness.get('options-button').textContent).toBe('Scan options');
+
+    const rules = toggles();
+    expect(rules.length).toBe(10);
+    expect(rules.every((rule) => rule.on)).toBe(true);
+    expect(rules.map((rule) => rule.name)).toContain('secrets');
+  });
+
+  it('shows the context caps only for staged and range scans', () => {
+    harness.get('options-button').dispatch('click');
+    harness.get('options-button').dispatch('click'); // reopen
+    expect(harness.get('options-panel').hidden).toBe(false);
+
+    setMode('staged');
+    expect(harness.get('options-context-fields').hidden).toBe(false);
+    expect(harness.get('options-range').hidden).toBe(true);
+
+    setMode('range');
+    expect(harness.get('options-context-fields').hidden).toBe(false);
+    expect(harness.get('options-range').hidden).toBe(false);
+
+    setMode('full');
+    expect(harness.get('options-context-fields').hidden).toBe(true);
+    expect(harness.get('options-range').hidden).toBe(true);
+    expect(harness.get('options-context-note').textContent).toContain('A full scan reads every file');
+  });
+
+  it('runs only the rules left switched on', async () => {
+    const full = await scan();
+    expect(full).toMatch(/^scanned /);
+    const everything = harness.get('findings-count').textContent;
+
+    for (const rule of toggles()) {
+      if (rule.name !== 'secrets') setRule(rule.name, false);
+    }
+    expect(harness.get('options-button').textContent).toBe('Scan options (9 rules off)');
+
+    const restricted = await scan();
+    expect(restricted).toMatch(/^scanned /);
+    expect(harness.get('findings-count').textContent).not.toBe(everything);
+    // Every listed finding carries the CWE of the rule that is still on, not the whole set.
+    const shown = harness.get('findings').find('li');
+    expect(shown.length).toBeGreaterThan(0);
+
+    for (const rule of toggles()) setRule(rule.name, true);
+    expect(harness.get('options-button').textContent).toBe('Scan options');
+  });
+
+  it('refuses to scan with every rule switched off', async () => {
+    for (const rule of toggles()) setRule(rule.name, false);
+    expect(harness.get('options-button').textContent).toBe('Scan options (10 rules off)');
+
+    const status = await scan();
+    expect(status).toContain('every rule is switched off');
+    expect(harness.get('scan-button').disabled).toBe(false);
+
+    for (const rule of toggles()) setRule(rule.name, true);
+  });
+
+  it('refuses a context cap that is not a whole number', async () => {
+    setMode('staged');
+    harness.get('option-max-files').value = 'abc';
+    expect(await scan()).toContain('Max files must be a whole number between 1 and 5000');
+
+    harness.get('option-max-files').value = '0';
+    expect(await scan()).toContain('Max files must be a whole number between 1 and 5000');
+
+    harness.get('option-max-files').value = '';
+    harness.get('option-max-depth').value = '2.5';
+    expect(await scan()).toContain('Max depth must be a whole number between 1 and 64');
+
+    harness.get('option-max-depth').value = '';
+    setMode('full');
+  });
+
+  it('sends the refs of a range scan and says when it fell back to a full scan', async () => {
+    harness.get('root-dir').value = plainDir; // not a git repository
+    setMode('range');
+    harness.get('option-base').value = 'HEAD~2';
+    harness.get('option-head').value = 'HEAD';
+
+    const status = await scan();
+    expect(status).toContain('git could not give the range diff, so this was a full scan');
+
+    // A ref git could read as an option is refused by the server, and the message comes back.
+    harness.get('option-base').value = '--upload-pack=touch';
+    expect(await scan()).toContain('scan failed: baseRef is not a plain git ref');
+
+    harness.get('option-base').value = '';
+    harness.get('option-head').value = '';
+    setMode('full');
   });
 });

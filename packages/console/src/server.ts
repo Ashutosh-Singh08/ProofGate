@@ -186,6 +186,41 @@ export interface ScanRequest {
   maxDepth?: number;
 }
 
+/** A request option the console refuses; the route answers `400`. */
+class OptionError extends Error {}
+
+/**
+ * A whole number in `[1, max]`; `undefined` when the caller left the key out.
+ *
+ * An explicit `null` is refused rather than read as "not set", so a request
+ * that says something about the option is never silently ignored.
+ */
+function boundedInteger(value: unknown, name: string, max: number): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) {
+    throw new OptionError(`${name} must be a whole number between 1 and ${max}`);
+  }
+  return value;
+}
+
+/** Plain ref syntax only: no leading `-` (git would read it as an option) and no `..`. */
+const REF_PATTERN = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/@^~-]{0,199}$/u;
+
+/**
+ * A git ref that is safe to hand to `git diff <base>...<head>`.
+ *
+ * Refs reach git as one argv element and never through a shell, but a value
+ * starting with `-` would still be read as an option, so it is refused here
+ * along with anything that is not plain ref syntax.
+ */
+function checkedRef(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !REF_PATTERN.test(value)) {
+    throw new OptionError(`${name} is not a plain git ref`);
+  }
+  return value;
+}
+
 /**
  * Tiny HTTP server for the local console.
  *
@@ -470,14 +505,32 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
           }
 
           const mode: ScanMode = body.mode === 'staged' || body.mode === 'range' ? body.mode : 'full';
+
+          // Every option is checked here: a bad value would otherwise reach git (a ref) or
+          // silently change what the scan covers (an empty or unknown rule list).
+          let onlyRules: string[] | undefined;
+          if (body.onlyRules !== undefined) {
+            if (!Array.isArray(body.onlyRules) || body.onlyRules.length === 0) {
+              sendJson(response, 400, { error: 'onlyRules must list at least one rule id' });
+              return;
+            }
+            const known = new Set(ALL_RULES.map((rule) => rule.id));
+            const unknown = body.onlyRules.filter((id) => typeof id !== 'string' || !known.has(id));
+            if (unknown.length > 0) {
+              sendJson(response, 400, { error: `unknown rule id: ${String(unknown[0])}` });
+              return;
+            }
+            onlyRules = [...new Set(body.onlyRules as string[])];
+          }
+
           const result = analyze({
             rootDir: absolute,
             mode,
-            baseRef: body.baseRef,
-            headRef: body.headRef,
-            onlyRules: Array.isArray(body.onlyRules) && body.onlyRules.length > 0 ? body.onlyRules : undefined,
-            maxFiles: typeof body.maxFiles === 'number' ? body.maxFiles : undefined,
-            maxDepth: typeof body.maxDepth === 'number' ? body.maxDepth : undefined,
+            baseRef: checkedRef(body.baseRef, 'baseRef'),
+            headRef: checkedRef(body.headRef, 'headRef'),
+            onlyRules,
+            maxFiles: boundedInteger(body.maxFiles, 'maxFiles', 5_000),
+            maxDepth: boundedInteger(body.maxDepth, 'maxDepth', 64),
           });
 
           if (route === '/api/report') {
@@ -497,7 +550,7 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
 
           sendJson(response, 200, { result, historyId: saveHistory ? history.save(result).id : null });
         } catch (error) {
-          const status = error instanceof HistoryError ? error.status : 500;
+          const status = error instanceof OptionError ? 400 : error instanceof HistoryError ? error.status : 500;
           sendJson(response, status, { error: (error as Error).message });
         }
       })();

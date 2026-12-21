@@ -15,6 +15,15 @@ import {
 
 const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
 
+// Console tests must never write saved scans into the real home directory.
+const TEST_SCANS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-console-scans-'));
+process.env.PROOFGATE_CONSOLE_SCANS_DIR = TEST_SCANS_DIR;
+afterAll(() => {
+  delete process.env.PROOFGATE_CONSOLE_SCANS_DIR;
+  fs.rmSync(TEST_SCANS_DIR, { recursive: true, force: true });
+});
+
+
 let started: StartedConsole;
 
 beforeAll(async () => {
@@ -385,6 +394,99 @@ describe('console server', () => {
 
       const foreign = await fetch(`${historyStarted.url}/api/history`, { headers: { origin: 'http://evil.example' } });
       expect(foreign.status).toBe(403);
+    });
+  });
+
+  describe('scan options', () => {
+    let optionsStarted: StartedConsole;
+    let plainDir: string;
+
+    beforeAll(async () => {
+      // A directory that is not inside a git repository, so a range scan has to fall back.
+      plainDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-options-'));
+      fs.writeFileSync(
+        path.join(plainDir, 'app.js'),
+        'const query = "SELECT * FROM users WHERE id = " + req.query.id;\n',
+      );
+      optionsStarted = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    });
+
+    afterAll(async () => {
+      await optionsStarted.close();
+      fs.rmSync(plainDir, { recursive: true, force: true });
+    });
+
+    async function scan(
+      body: Record<string, unknown> = {},
+      rootDir: string = fixture,
+    ): Promise<{ status: number; body: any }> {
+      const response = await fetch(`${optionsStarted.url}/api/scan`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rootDir, saveHistory: false, ...body }),
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    it('runs only the rules it is given', async () => {
+      const everything = await scan();
+      const secretsOnly = await scan({ onlyRules: ['secrets'] });
+
+      expect(secretsOnly.status).toBe(200);
+      expect(secretsOnly.body.result.findings.length).toBeGreaterThan(0);
+      expect(secretsOnly.body.result.findings.every((item: { ruleId: string }) => item.ruleId === 'secrets')).toBe(true);
+      expect(secretsOnly.body.result.findings.length).toBeLessThan(everything.body.result.findings.length);
+    });
+
+    it('refuses a rule list it cannot use', async () => {
+      for (const onlyRules of [[], ['no-such-rule'], 'secrets', [1], null]) {
+        const response = await scan({ onlyRules });
+        expect(response.status).toBe(400);
+        expect(response.body.error).toMatch(/rule/);
+        expect(response.body.result).toBeUndefined();
+      }
+      // An unknown id next to a good one is still refused: it would look like a narrower scan.
+      expect((await scan({ onlyRules: ['secrets', 'sqli-typo'] })).status).toBe(400);
+    });
+
+    it('accepts context caps and refuses the ones that are not whole numbers in range', async () => {
+      expect((await scan({ maxFiles: 200, maxDepth: 3 })).status).toBe(200);
+
+      for (const maxFiles of [0, -1, 1.5, 5_001, Number.NaN, '40', null]) {
+        const response = await scan({ maxFiles });
+        expect(response.status).toBe(400);
+        expect(response.body.error).toContain('maxFiles');
+      }
+      for (const maxDepth of [0, 2.5, 65, '5']) {
+        const response = await scan({ maxDepth });
+        expect(response.status).toBe(400);
+        expect(response.body.error).toContain('maxDepth');
+      }
+    });
+
+    it('refuses a ref that git could read as an option', async () => {
+      for (const ref of ['--upload-pack=touch /tmp/x', '-q', 'a..b', 'has space', '', 'x'.repeat(201)]) {
+        const base = await scan({ mode: 'range', baseRef: ref });
+        expect(base.status).toBe(400);
+        expect(base.body.error).toContain('baseRef');
+
+        const head = await scan({ mode: 'range', headRef: ref });
+        expect(head.status).toBe(400);
+        expect(head.body.error).toContain('headRef');
+      }
+
+      expect((await scan({ mode: 'range', baseRef: 'HEAD~1', headRef: 'origin/main' })).status).toBe(200);
+    });
+
+    it('says a range scan fell back to a full scan when git cannot answer', async () => {
+      const response = await scan({ mode: 'range' }, plainDir);
+
+      expect(response.status).toBe(200);
+      expect(response.body.result.mode).toBe('full');
+      expect(
+        (response.body.result.warnings as string[]).some((warning) => warning.includes('falling back to a full scan')),
+      ).toBe(true);
+      expect(response.body.historyId).toBeNull();
     });
   });
 

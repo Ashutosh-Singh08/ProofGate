@@ -69,17 +69,70 @@
       </div>
 
       <div class="scan-end">
+        <button
+          type="button"
+          class="ghost"
+          id="options-button"
+          aria-expanded="false"
+          aria-controls="options-panel"
+          title="Choose which rules run, and the context window for staged and range scans"
+        >
+          Scan options
+        </button>
+
         <label class="field narrow">
           <span>Mode</span>
           <select id="mode" name="mode">
             <option value="full">full scan</option>
             <option value="staged">staged diff</option>
+            <option value="range">range diff (base&hellip;head)</option>
           </select>
         </label>
 
         <button type="submit" id="scan-button">Scan</button>
       </div>
     </form>
+
+    <section class="options-panel" id="options-panel" hidden>
+      <div class="options-group">
+        <h2>Rules to run</h2>
+        <p class="muted">A rule that is switched off is not run, so it reports nothing.</p>
+        <div class="rule-toggles" id="options-rules"></div>
+      </div>
+
+      <div class="options-group">
+        <h2>Context window</h2>
+        <p class="muted" id="options-context-note"></p>
+        <div class="options-fields" id="options-context-fields" hidden>
+          <label class="field narrow">
+            <span>Max files</span>
+            <input id="option-max-files" type="text" inputmode="numeric" placeholder="default" spellcheck="false" autocomplete="off" />
+          </label>
+          <label class="field narrow">
+            <span>Max depth</span>
+            <input id="option-max-depth" type="text" inputmode="numeric" placeholder="default" spellcheck="false" autocomplete="off" />
+          </label>
+        </div>
+      </div>
+
+      <div class="options-group" id="options-range" hidden>
+        <h2>Range</h2>
+        <div class="options-fields">
+          <label class="field narrow">
+            <span>Base ref</span>
+            <input id="option-base" type="text" placeholder="HEAD~1" spellcheck="false" autocomplete="off" />
+          </label>
+          <label class="field narrow">
+            <span>Head ref</span>
+            <input id="option-head" type="text" placeholder="HEAD" spellcheck="false" autocomplete="off" />
+          </label>
+        </div>
+        <p class="muted">
+          The engine runs <code>git diff base&hellip;head</code>. If git cannot answer, it falls back to a full
+          scan and the status line says so.
+        </p>
+      </div>
+    </section>
 
     <form class="clone-bar" id="clone-form">
       <div class="field grow">
