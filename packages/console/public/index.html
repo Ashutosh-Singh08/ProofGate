@@ -188,6 +188,29 @@
           <button type="button" class="ghost" id="download" disabled>Download JSON</button>
           <button type="button" class="ghost" id="download-sarif" disabled>Download SARIF</button>
           <button type="button" class="ghost" id="copy-markdown" disabled>Copy PR comment</button>
+          <button
+            type="button"
+            class="ghost"
+            id="download-report"
+            disabled
+            title="One self-contained HTML file: the plain-language summary with the styles inlined, no script"
+          >
+            Download HTML report
+          </button>
+        </div>
+      </div>
+      <div class="group">
+        <span class="label">Run in CI</span>
+        <div class="actions">
+          <button
+            type="button"
+            class="ghost"
+            id="ci-button"
+            disabled
+            title="A command and a GitHub Actions job that run a scan with the options on screen"
+          >
+            CI snippet
+          </button>
         </div>
       </div>
     </section>
@@ -284,6 +307,43 @@
           <p class="files-status" id="history-status"></p>
           <div class="files-actions">
             <button type="button" id="history-done">Close</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <div class="modal" id="ci-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ci-title">
+      <div class="modal-card ci-card">
+        <header class="modal-head">
+          <h2 id="ci-title">Run this scan in CI</h2>
+          <button type="button" class="ghost" id="ci-close" aria-label="Close the CI snippet">&times;</button>
+        </header>
+
+        <div class="ci-body">
+          <h3>Command</h3>
+          <p class="muted">
+            <code>proofgate scan</code> analyses the directory it runs in, so run it from the repository
+            root. It exits 1 when the gate blocks and 0 when it does not.
+          </p>
+          <textarea id="ci-command" class="ci-code" rows="3" wrap="off" readonly spellcheck="false"></textarea>
+
+          <h3>GitHub Actions</h3>
+          <textarea id="ci-workflow" class="ci-code" rows="18" wrap="off" readonly spellcheck="false"></textarea>
+
+          <p class="muted">
+            ProofGate is not published to a registry: build it from a checkout
+            (<code>pnpm install &amp;&amp; pnpm build</code>) or use your own install and put
+            <code>proofgate</code> on the PATH. Both snippets are written for the options on screen; this
+            console has not run the workflow.
+          </p>
+        </div>
+
+        <footer class="modal-foot">
+          <p class="files-status" id="ci-status"></p>
+          <div class="files-actions">
+            <button type="button" class="ghost" id="ci-copy-command">Copy command</button>
+            <button type="button" class="ghost" id="ci-copy-workflow">Copy workflow</button>
+            <button type="button" id="ci-done">Close</button>
           </div>
         </footer>
       </div>

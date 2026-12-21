@@ -920,3 +920,58 @@ button.mini { height: 26px; padding: 0 10px; font-size: 12px; }
 .options-group code { font-family: var(--mono); font-size: 11.5px; }
 .options-fields { display: flex; flex-wrap: wrap; gap: 12px; }
 .options-fields input { height: 32px; }
+
+/* ----------------------------------------------------------- ci snippet */
+
+.ci-card { width: min(860px, 100%); max-height: min(88vh, 820px); }
+
+.ci-body {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 14px 20px;
+  display: grid;
+  gap: 8px;
+}
+
+.ci-body h3 {
+  margin: 6px 0 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.ci-body p { margin: 0; font-size: 12px; }
+.ci-body code { font-family: var(--mono); font-size: 11.5px; }
+
+.ci-code {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: auto;
+  resize: vertical;
+}
+
+/* ------------------------------------------------- shareable html report */
+
+.report-body { display: block; padding: 24px 20px 40px; }
+
+.report-head,
+.report-main { max-width: 920px; margin: 0 auto; }
+
+.report-head { display: grid; gap: 4px; margin-bottom: 14px; }
+.report-head h1 { margin: 0; font-size: 20px; font-weight: 650; }
+.report-head p { margin: 0; font-size: 12px; }
+
+.report-main { overflow: visible; padding: 16px 20px; border: 1px solid var(--border); border-radius: var(--radius); }
+
+.report-body .footer { max-width: 920px; margin: 16px auto 0; padding: 0; border: none; background: none; }

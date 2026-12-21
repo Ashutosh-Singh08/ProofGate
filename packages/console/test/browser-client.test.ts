@@ -98,6 +98,10 @@ class FakeNode {
     this.focused = true;
   }
 
+  remove(): void {
+    this.parent?.removeChild(this);
+  }
+
   click(): void {
     this.dispatch('click');
   }
@@ -119,6 +123,8 @@ class FakeNode {
 
 interface Harness {
   document: any;
+  /** Every Blob the client handed to a download, in order. */
+  downloads: Blob[];
   get(id: string): FakeNode;
 }
 
@@ -188,6 +194,8 @@ function mount(baseUrl: string): Harness {
     if (node) node.disabled = true;
   }
 
+  const downloads: Blob[] = [];
+
   const context: Record<string, unknown> = {
     document,
     Node: FakeNode,
@@ -195,7 +203,15 @@ function mount(baseUrl: string): Harness {
     setTimeout,
     clearTimeout,
     queueMicrotask,
-    URL,
+    Blob,
+    // The stub keeps every download so a test can read what would have been saved.
+    URL: {
+      createObjectURL: (blob: Blob) => {
+        downloads.push(blob);
+        return `blob:test/${downloads.length}`;
+      },
+      revokeObjectURL: (): void => undefined,
+    },
     navigator: {},
     fetch: (input: string, init?: RequestInit) =>
       fetch(input.startsWith('http') ? input : new URL(input, baseUrl).toString(), init),
@@ -206,6 +222,7 @@ function mount(baseUrl: string): Harness {
 
   return {
     document,
+    downloads,
     get: (id: string) => {
       const node = registry.get(id);
       if (!node) throw new Error(`missing element #${id}`);
@@ -1078,5 +1095,191 @@ describe('console client (scan options)', () => {
     harness.get('option-base').value = '';
     harness.get('option-head').value = '';
     setMode('full');
+  });
+});
+
+describe('console client (CI snippet)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    started = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+  });
+
+  afterEach(() => {
+    for (const label of harness.get('options-rules').find('label')) {
+      const box = label.children[0]!;
+      if (!box.checked) {
+        box.checked = true;
+        box.dispatch('change');
+      }
+    }
+    harness.get('mode').value = 'full';
+    harness.get('mode').dispatch('change');
+    for (const id of ['option-max-files', 'option-max-depth', 'option-base', 'option-head']) {
+      harness.get(id).value = '';
+    }
+    harness.get('ci-modal').hidden = true;
+  });
+
+  function switchOff(ruleId: string): void {
+    for (const label of harness.get('options-rules').find('label')) {
+      if (label.children[1]?.textContent !== ruleId) continue;
+      const box = label.children[0]!;
+      box.checked = false;
+      box.dispatch('change');
+      return;
+    }
+    throw new Error(`no toggle for ${ruleId}`);
+  }
+
+  it('offers the snippet only after a scan and writes it for the options on screen', async () => {
+    expect(harness.get('ci-button').disabled).toBe(true);
+
+    harness.get('status').textContent = '';
+    harness.get('scan-form').dispatch('submit');
+    await until(() => harness.get('scan-button').disabled === false && harness.get('status').textContent.startsWith('scanned'), 60_000);
+    expect(harness.get('ci-button').disabled).toBe(false);
+
+    harness.get('ci-button').dispatch('click');
+    expect(harness.get('ci-modal').hidden).toBe(false);
+
+    const command = harness.get('ci-command').value;
+    expect(command).toBe(
+      'proofgate scan --full --fail-on block --sarif proofgate.sarif --pr-comment-file proofgate-comment.md',
+    );
+    expect(command).not.toContain('undefined');
+
+    const workflow = harness.get('ci-workflow').value;
+    expect(workflow).toContain('name: ProofGate');
+    expect(workflow).toContain(`          ${command}`);
+    expect(workflow).toContain('if: always()');
+    expect(workflow).not.toContain('fetch-depth');
+    expect(harness.get('ci-status').textContent).toBe('written for the options on screen');
+  });
+
+  it('carries the rules, caps and refs that are set', () => {
+    switchOff('sqli');
+    harness.get('mode').value = 'range';
+    harness.get('mode').dispatch('change');
+    harness.get('option-base').value = 'origin/main';
+    harness.get('option-head').value = 'HEAD';
+    harness.get('option-max-files').value = '25';
+    harness.get('option-max-depth').value = '3';
+
+    harness.get('ci-button').dispatch('click');
+    expect(harness.get('ci-modal').hidden).toBe(false);
+
+    const command = harness.get('ci-command').value;
+    expect(command).toContain('--range --base origin/main --head HEAD');
+    expect(command).toContain('--rules ');
+    expect(command).not.toContain('--rules sqli');
+    expect(command).toContain('--max-files 25 --max-depth 3');
+    expect(harness.get('ci-workflow').value).toContain('fetch-depth: 0');
+  });
+
+  it('refuses to write a snippet around a ref that is not plain', () => {
+    harness.get('mode').value = 'range';
+    harness.get('mode').dispatch('change');
+    harness.get('option-base').value = '--upload-pack=touch /tmp/x';
+
+    harness.get('ci-button').dispatch('click');
+    expect(harness.get('ci-modal').hidden).toBe(true);
+    expect(harness.get('status').textContent).toContain('not a plain git ref');
+    expect(harness.get('ci-command').value).toBe('');
+  });
+
+  it('says how to copy when the clipboard is not available, and closes', async () => {
+    harness.get('ci-button').dispatch('click');
+    harness.get('ci-copy-command').dispatch('click');
+    await until(() => harness.get('ci-status').textContent.includes('clipboard unavailable'));
+    expect(harness.get('ci-status').textContent).toContain('Ctrl+C');
+
+    harness.get('ci-copy-workflow').dispatch('click');
+    await until(() => harness.get('ci-status').textContent.includes('the workflow is selected'));
+
+    harness.document.dispatchDocument('keydown', { key: 'Escape' });
+    expect(harness.get('ci-modal').hidden).toBe(true);
+  });
+});
+
+describe('console client (shareable report)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+  let fixture: string;
+
+  beforeAll(async () => {
+    fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    started = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+  });
+
+  async function scan(): Promise<void> {
+    harness.get('status').textContent = '';
+    harness.get('scan-form').dispatch('submit');
+    await until(
+      () => harness.get('scan-button').disabled === false && harness.get('status').textContent.startsWith('scanned'),
+      60_000,
+    );
+  }
+
+  async function report(): Promise<string> {
+    const before = harness.downloads.length;
+    harness.get('download-report').dispatch('click');
+    await until(() => harness.downloads.length === before + 1, 20_000);
+    return harness.downloads[before]!.text();
+  }
+
+  it('offers the report only after a scan', async () => {
+    expect(harness.get('download-report').disabled).toBe(true);
+    await scan();
+    expect(harness.get('download-report').disabled).toBe(false);
+    expect(harness.get('status').textContent).toContain('finding(s)');
+  });
+
+  it('writes one self-contained file with the findings of that scan', async () => {
+    const html = await report();
+
+    expect(html.startsWith('<!doctype html>')).toBe(true);
+    expect(html).toContain('<style>');
+    expect(html.trimEnd().endsWith('</html>')).toBe(true);
+    // Self-contained: no script, nothing to fetch.
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('src=');
+    expect(html).not.toContain('http://');
+    expect(html).not.toContain('https://');
+    // The machine's own path never leaves the console.
+    expect(html).not.toContain(path.resolve(fixture));
+
+    const findings = JSON.parse(
+      (await (await fetch(`${started.url}/api/scan`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rootDir: fixture, saveHistory: false }),
+      })).text()),
+    ).result.findings as Array<{ filePath: string; startLine: number }>;
+
+    const items = html.match(/<article class="plain-item /g) ?? [];
+    expect(items.length).toBe(findings.length);
+    for (const finding of findings) {
+      expect(html).toContain(`${finding.filePath}, line ${finding.startLine}`);
+    }
+    expect(html).toContain('nothing was added, left out or re-graded');
+
+    harness.get('status').textContent = '';
+    harness.get('download-report').dispatch('click');
+    await until(() => harness.get('status').textContent.includes('report downloaded'));
   });
 });

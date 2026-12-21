@@ -351,6 +351,19 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   over 200 characters) is `400` — refs reach git as one argv element and never through a shell, but a
   leading `-` would still be read as an option. When git cannot give the diff the engine falls back to
   a full scan and the status line says so.
+- **CI snippet:** `CI snippet` (in the results toolbar, next to the export buttons) writes a
+  `proofgate scan` command and a GitHub Actions job for the options on screen — mode, rules, context
+  caps and refs, plus `--fail-on block --sarif proofgate.sarif --pr-comment-file
+  proofgate-comment.md`. `proofgate scan` takes no path: it analyses the directory it runs in, so the
+  panel says to run it from the repository root, and the note states that it exits 1 when the gate
+  blocks. The panel also says that ProofGate is not published to a registry and that the console has
+  not run the workflow. A ref that is not a plain git ref is refused before anything is written, so
+  no typed text can reach the command or the YAML; a snippet that was not written is cleared.
+- **Shareable report:** `Download HTML report` writes one self-contained file
+  (`proofgate-report.html`): the plain-language panel of the scan on screen with the console's own
+  stylesheet inlined, the header with the scanned counts and the verdict, and no script, no `src`, no
+  network reference and no absolute path. It is the same markup the panel shows — the wording is
+  generated, not copied to a second place — so it cannot add, drop or re-grade a finding.
 - Views: gate verdict + counters (incl. summary-cache hits/misses and decision counters),
   filterable finding list (severity / gate action / rule / text), finding detail (CWE, CVSS vector,
   status, AST hash, decision id), **interactive attack path**
@@ -391,7 +404,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
   start-up.
-- **128 tests:** 49 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+- **134 tests:** 49 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
   Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
   not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
   wrong method — `POST /api/clone` — success, refusals before git runs, foreign origin, wrong method —
@@ -408,7 +421,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   failure, the size cap, the stale sweep), 9 for the file listing and reader (skip lists, the file
   cap, binary detection, the size cap, path escapes), 9 for the history store and the diff (save, list,
   read back, filter by repository, remove and clear, refused ids, unreadable files, the 50-scan cap;
-  new, fixed, changed and unchanged findings), plus 39 client tests that run
+  new, fixed, changed and unchanged findings), plus 45 client tests that run
   the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
   open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
   the field, two copies refused, nothing found, folder of a picked file, dismissed picker; upload:
@@ -422,7 +435,11 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   scans listed newest first, an unchanged comparison, a comparison after a file with problems is
   removed, opening a saved scan and deleting one; and scan options: the panel and its ten rules, the
   context fields appearing only for staged and range scans, a scan restricted to one rule, the refusal
-  with every rule off, the refused caps, and the range refs and fallback message). The stub reads `hidden` and `disabled` from the
+  with every rule off, the refused caps, and the range refs and fallback message; the CI snippet:
+  offered only after a scan, the exact command and workflow for the options on screen, the rules, caps
+  and refs carried through, a refused ref and the copy message without a clipboard; and the shareable
+  report: one file with no script, no `src`, no absolute path, and one item with a file and line for
+  every finding of the scan). Downloads are captured by the stub and read back as text. `hidden` and `disabled` from the
   markup, as a browser would.
 
 ```bash
@@ -439,6 +456,9 @@ than 50, and the console never writes a scan into the repository being scanned. 
 endpoints, the vm-based client tests and — for the new white/light-blue theme and the button
 placement — headless Chrome screenshots at 1440 px and 900 px wide (start page, a real scan of
 `benchmarks/fixtures/express-vuln` with 21 findings and `BLOCK`, and the in-page folder browser).
+The CI snippet (command and workflow for a full scan) and the report were checked in headless Chrome
+too: the downloaded `proofgate-report.html` was 46 420 bytes, had no script and no `src`, held 21
+items with `src/config.js, line 3` first, and rendered on its own from `file://`.
 Scan options was captured the same way (ten rule chips, the context and range fields appearing only
 for a range scan, and a scan with nine rules off reporting the 2 `secrets` findings instead of 21).
 The file viewer was captured the same way (16 files, 9 with problems, line 8 of `src/routes/admin.js`
@@ -760,7 +780,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 128 |
+| console | `pnpm --filter @proofgate/console run test` | 134 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

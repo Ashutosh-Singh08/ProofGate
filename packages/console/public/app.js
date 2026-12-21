@@ -1580,6 +1580,223 @@
     return payload;
   }
 
+  /* ------------------------------------------------------- share report */
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  /**
+   * Serialises a node built by `el()`.
+   *
+   * It walks `childNodes` (or `children` on the test stub), so the report is
+   * the very markup the panel shows and never a second rendering of it.
+   */
+  function serializeNode(node) {
+    const isText = node.nodeType === 3 || node.isText === true || node.tagName === '#text';
+    if (isText) return escapeHtml(node.textContent);
+
+    const tag = String(node.tagName).toLowerCase();
+    const attributes = [];
+    if (node.className) attributes.push(`class="${escapeHtml(node.className)}"`);
+    if (node.id) attributes.push(`id="${escapeHtml(node.id)}"`);
+    const open = attributes.length > 0 ? `<${tag} ${attributes.join(' ')}>` : `<${tag}>`;
+
+    // A stub element can carry its text directly, where a real one has a text child.
+    const children = node.childNodes ?? node.children ?? [];
+    let inner = '';
+    if (children.length === 0 && node.textContent) {
+      inner = escapeHtml(node.textContent);
+    } else {
+      for (const child of children) inner += serializeNode(child);
+    }
+    return `${open}${inner}</${tag}>`;
+  }
+
+  let stylesheetText = null;
+
+  async function loadStylesheet() {
+    if (stylesheetText === null) {
+      const response = await fetch('/styles.css');
+      if (!response.ok) throw new Error(`could not read the stylesheet (${response.status})`);
+      stylesheetText = await response.text();
+    }
+    return stylesheetText;
+  }
+
+  /**
+   * One self-contained HTML file: the plain-language panel of the scan on
+   * screen, with the console's own styles inlined.
+   *
+   * No script, no network request and no absolute path: the report can be sent
+   * to someone else as it is. It shows exactly the findings of that scan.
+   */
+  function buildShareReport(styles) {
+    renderPlainSummary();
+    const panel = document.getElementById('plain-body');
+    const result = state.result;
+
+    let inner = '';
+    for (const child of panel.childNodes ?? panel.children ?? []) inner += serializeNode(child);
+
+    const scanned = `Scanned ${result.filesRead} of ${result.filesTotal} files in ${result.durationMs} ms — ${result.findings.length} finding(s) — ${result.gateStatus}: ${result.gateReason}`;
+    const head = [
+      '<!doctype html>',
+      '<html lang="en">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      `<title>${escapeHtml(`ProofGate report — ${result.gateStatus}`)}</title>`,
+      // A stray closing tag inside the sheet would end the block early.
+      `<style>${styles.replace(/<\/style/gi, '<\\/style')}</style>`,
+      '</head>',
+      '<body class="report-body">',
+      '<header class="report-head">',
+      '<h1>ProofGate report</h1>',
+      `<p class="muted">${escapeHtml(scanned)}</p>`,
+      '<p class="muted">File paths are relative to the scanned folder. This file has no script and makes no network request.</p>',
+      '</header>',
+      '<main class="plain-body report-main">',
+    ];
+    const tail = [
+      '</main>',
+      '<footer class="footer"><span class="muted">Written by the ProofGate console · the findings are the scan result: nothing was added, left out or re-graded</span></footer>',
+      '</body>',
+      '</html>',
+      '',
+    ];
+    return head.join(String.fromCharCode(10)) + inner + tail.join(String.fromCharCode(10));
+  }
+
+  async function downloadReport() {
+    if (!state.result) return;
+    const button = document.getElementById('download-report');
+    button.disabled = true;
+    setStatus('building the report…', false);
+    try {
+      const styles = await loadStylesheet();
+      downloadBlob(buildShareReport(styles), 'proofgate-report.html', 'text/html;charset=utf-8');
+      setStatus('report downloaded (proofgate-report.html)', false);
+    } catch (error) {
+      setStatus(`report failed: ${error.message}`, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  /* ---------------------------------------------------------- ci snippet */
+
+  /** The same plain-ref rule the server applies, so nothing odd reaches a shell or a YAML file. */
+  const CI_REF_PATTERN = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/@^~-]{0,199}$/;
+
+  function setCiStatus(message, isError) {
+    const status = document.getElementById('ci-status');
+    status.textContent = message;
+    status.className = isError ? 'files-status error' : 'files-status';
+  }
+
+  /** The command for the options on screen; throws when an option is not usable. */
+  function ciCommand() {
+    const payload = buildScanPayload();
+    for (const ref of [payload.baseRef, payload.headRef]) {
+      if (ref !== undefined && !CI_REF_PATTERN.test(ref)) {
+        throw new Error('a ref is not a plain git ref, so it cannot go into a snippet');
+      }
+    }
+
+    const parts = ['proofgate scan'];
+    if (payload.mode === 'staged') {
+      parts.push('--staged');
+    } else if (payload.mode === 'range') {
+      parts.push('--range', `--base ${payload.baseRef ?? 'HEAD~1'}`, `--head ${payload.headRef ?? 'HEAD'}`);
+    } else {
+      parts.push('--full');
+    }
+    if (payload.onlyRules) parts.push(`--rules ${payload.onlyRules.join(',')}`);
+    if (payload.maxFiles !== undefined) parts.push(`--max-files ${payload.maxFiles}`);
+    if (payload.maxDepth !== undefined) parts.push(`--max-depth ${payload.maxDepth}`);
+    parts.push('--fail-on block', '--sarif proofgate.sarif', '--pr-comment-file proofgate-comment.md');
+    return { command: parts.join(' '), mode: payload.mode };
+  }
+
+  function ciWorkflow(command, mode) {
+    const lines = [
+      'name: ProofGate',
+      'on: [push, pull_request]',
+      '',
+      'jobs:',
+      '  gate:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - uses: actions/checkout@v4',
+    ];
+    // A range scan diffs two commits, so the checkout needs more than the latest one.
+    if (mode === 'range') lines.push('        with:', '          fetch-depth: 0');
+    lines.push(
+      '      - uses: actions/setup-node@v4',
+      '        with:',
+      '          node-version: 22',
+      '      # ProofGate is not published to a registry: build it from a checkout',
+      '      # (pnpm install && pnpm build) or use your own install, then put it on the PATH.',
+      '      - name: Scan',
+      '        run: |',
+      `          ${command}`,
+      '      # The scan step fails the job when the gate blocks, so the reports are kept either way.',
+      '      - name: Keep the reports',
+      '        if: always()',
+      '        uses: actions/upload-artifact@v4',
+      '        with:',
+      '          name: proofgate',
+      '          path: |',
+      '            proofgate.sarif',
+      '            proofgate-comment.md',
+    );
+    return lines.join(String.fromCharCode(10)) + String.fromCharCode(10);
+  }
+
+  function openCiSnippet() {
+    // A snippet that was not written must never be left behind to copy.
+    document.getElementById('ci-command').value = '';
+    document.getElementById('ci-workflow').value = '';
+
+    let command;
+    let mode;
+    try {
+      ({ command, mode } = ciCommand());
+    } catch (error) {
+      setStatus(error.message, true);
+      return;
+    }
+
+    document.getElementById('ci-command').value = command;
+    document.getElementById('ci-workflow').value = ciWorkflow(command, mode);
+    setCiStatus('written for the options on screen', false);
+    document.getElementById('ci-modal').hidden = false;
+  }
+
+  function closeCiSnippet() {
+    document.getElementById('ci-modal').hidden = true;
+  }
+
+  async function copyCiSnippet(id, label) {
+    const field = document.getElementById(id);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(field.value);
+        setCiStatus(`${label} copied to the clipboard`, false);
+        return;
+      }
+    } catch {
+      /* fall through to the manual route */
+    }
+    if (typeof field.select === 'function') field.select();
+    setCiStatus(`clipboard unavailable — the ${label} is selected, copy it with Ctrl+C`, false);
+  }
+
   /* --------------------------------------------------------------- clone */
 
   function formatBytes(bytes) {
@@ -1785,6 +2002,8 @@
     document.getElementById('download').disabled = false;
     document.getElementById('download-sarif').disabled = false;
     document.getElementById('copy-markdown').disabled = false;
+    document.getElementById('ci-button').disabled = false;
+    document.getElementById('download-report').disabled = false;
     renderSummary();
     renderFilters();
     renderFindings();
@@ -1834,6 +2053,9 @@
     document.getElementById('download').addEventListener('click', downloadJson);
     document.getElementById('download-sarif').addEventListener('click', downloadSarif);
     document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);
+    document.getElementById('download-report').addEventListener('click', () => {
+      void downloadReport();
+    });
     document.getElementById('plain-summary').addEventListener('click', openPlainSummary);
     document.getElementById('files-button').addEventListener('click', () => {
       void openFilesModal();
@@ -1850,6 +2072,18 @@
       renderFindings();
       renderDetail();
       closeFilesModal();
+    });
+    document.getElementById('ci-button').addEventListener('click', openCiSnippet);
+    document.getElementById('ci-close').addEventListener('click', closeCiSnippet);
+    document.getElementById('ci-done').addEventListener('click', closeCiSnippet);
+    document.getElementById('ci-modal').addEventListener('click', (event) => {
+      if (event.target.id === 'ci-modal') closeCiSnippet();
+    });
+    document.getElementById('ci-copy-command').addEventListener('click', () => {
+      void copyCiSnippet('ci-command', 'command');
+    });
+    document.getElementById('ci-copy-workflow').addEventListener('click', () => {
+      void copyCiSnippet('ci-workflow', 'workflow');
     });
     document.getElementById('history-button').addEventListener('click', () => {
       void openHistory();
@@ -1907,6 +2141,7 @@
       else if (!document.getElementById('plain-modal').hidden) closePlainSummary();
       else if (!document.getElementById('files-modal').hidden) closeFilesModal();
       else if (!document.getElementById('history-modal').hidden) closeHistory();
+      else if (!document.getElementById('ci-modal').hidden) closeCiSnippet();
     });
 
     try {
