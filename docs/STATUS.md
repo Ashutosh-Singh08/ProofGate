@@ -318,6 +318,27 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   fixed text per rule and per CWE — no model is involved — so the panel cannot add, drop or
   re-grade a finding; findings that need human review say so, findings a decision already accepted
   are labelled, and at most 200 items are shown (the rest are in the findings list).
+- **Repository file viewer:** `Browse files` (in the results toolbar, hidden until a scan has finished)
+  opens a two-pane panel: the repository's files as a tree with a problem count on every file that has
+  one, and the selected file's code with line numbers, the problem lines marked in red, orange or grey
+  by severity, and a row of chips that jump to them. Clicking a marked line selects that finding, and
+  `Open this finding` closes the panel on it; the detail panel's `Show in file` button does the reverse.
+  The server lists files with `GET /api/tree?root=` (dependency, VCS and build folders skipped, 12
+  levels deep, 5 000 files at most with `truncated`) and reads one with `GET /api/file?root=&path=` — a path that leaves
+  the root is refused, a binary file is reported as `binary` with no content, and a file over 512 KB is
+  cut to `truncated`. Both refuse a foreign `Origin`. The view shows the file as it is on disk now, so
+  after an edit the marked lines can differ from the scan's.
+- **Scan history and diff:** every scan is saved (`~/.proofgate/console-scans`, one JSON file each, the
+  50 most recent kept, outside the repository being scanned) and `Scan history` in the top bar lists
+  the saved scans for the repository on screen — date, verdict, problem count, files, duration, mode.
+  A row can be opened onto the main view, compared with the scan on screen, or deleted
+  (`GET|DELETE /api/history`, `GET|DELETE /api/history/<id>`, `GET /api/diff?from=&to=`, all
+  origin-checked, ids that are not plain file names refused). The diff compares finding ids (rule +
+  location + AST hash) and says how many are new, fixed, changed and unchanged, listing the first three
+  groups; code that moved shows as one fixed plus one new finding, because the id includes the line and
+  the AST hash. A saved scan that is opened is exported as it was saved — `POST /api/report` with a
+  `historyId` renders that stored result instead of re-scanning — so a SARIF or PR comment opened from
+  history never describes newer code than the scan on screen.
 - Views: gate verdict + counters (incl. summary-cache hits/misses and decision counters),
   filterable finding list (severity / gate action / rule / text), finding detail (CWE, CVSS vector,
   status, AST hash, decision id), **interactive attack path**
@@ -358,16 +379,22 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
   start-up.
-- **82 tests:** 35 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+- **117 tests:** 44 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
   Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
   not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
   wrong method — `POST /api/clone` — success, refusals before git runs, foreign origin, wrong method —
   and the upload session:
-  paths, escapes, sizes, commit, delete, methods), 10 unit tests for the lookup itself (all samples
+  paths, escapes, sizes, commit, delete, methods — the file viewer routes: tree, text file, truncated,
+  binary, outside the root, foreign origin — and scan history: saving unless refused, listing, reading
+  back, diff, delete, a report rendered from a saved scan without scanning or saving again, and every
+  refusal), 10 unit tests for the lookup itself (all samples
   must match, listed files rule out a twin, missing/wrong-size/escaping listing, ambiguity, wrong
   content, depth limit, file match, request validation, search roots), 12 for the clone module (link
   parsing, every refusal rule, the git failure reason, the clone arguments, success, cleanup after a
-  failure, the size cap, the stale sweep), plus 25 client tests that run
+  failure, the size cap, the stale sweep), 9 for the file listing and reader (skip lists, the file
+  cap, binary detection, the size cap, path escapes), 9 for the history store and the diff (save, list,
+  read back, filter by repository, remove and clear, refused ids, unreadable files, the 50-scan cap;
+  new, fixed, changed and unchanged findings), plus 33 client tests that run
   the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
   open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
   the field, two copies refused, nothing found, folder of a picked file, dismissed picker; upload:
@@ -376,8 +403,11 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   plain-language panel: disabled before a scan, verdict headline, the same number of items and the
   same severities as the badge list, a file and line on every item, the close button, and the wording
   for a scan that found nothing; and the clone bar: no link, a refused link, and a clone that fills
-  the field and starts the scan). The stub reads `hidden` and `disabled` from the markup, as a browser
-  would.
+  the field and starts the scan; the file viewer: files listed and marked, code with problem lines,
+  opening the finding from a line, and the jump back from the detail panel; and scan history: two
+  scans listed newest first, an unchanged comparison, a comparison after a file with problems is
+  removed, opening a saved scan and deleting one). The stub reads `hidden` and `disabled` from the
+  markup, as a browser would.
 
 ```bash
 pnpm build
@@ -385,11 +415,18 @@ node packages/console/dist/bin.js 4173      # http://127.0.0.1:4173
 ```
 
 Known limits: scanning is synchronous (a slow repository blocks the request), and the
-console has no authentication — it must stay on localhost (`/api/locate` and `/api/clone` refuse a
-foreign `Origin`, but any local page with the right origin can ask for a lookup or a clone). The UI was verified through the
+console has no authentication — it must stay on localhost (`/api/locate`, `/api/clone`, `/api/tree`,
+`/api/file`, the history routes and a report for a saved scan refuse a
+foreign `Origin`, but any local page with the right origin can ask for a lookup or a clone). Saved
+scans are plain JSON in the user's home directory and are not encrypted; there is no way to keep more
+than 50, and the console never writes a scan into the repository being scanned. The UI was verified through the
 endpoints, the vm-based client tests and — for the new white/light-blue theme and the button
 placement — headless Chrome screenshots at 1440 px and 900 px wide (start page, a real scan of
 `benchmarks/fixtures/express-vuln` with 21 findings and `BLOCK`, and the in-page folder browser).
+The file viewer was captured the same way (16 files, 9 with problems, line 8 of `src/routes/admin.js`
+marked), and so was scan history: two scans of a copy of `express-vuln` with `src/config.js` removed
+between them listed as `2 saved scan(s)`, the comparison read `0 new · 2 fixed · 0 changed · 19
+unchanged`, and opening the newer saved scan closed the panel with "opened the scan saved on …".
 The plain-language panel was captured the same way (21 findings, `BLOCK`: "Do not ship this yet",
 11 critical / 4 high / 6 medium, `src/config.js, line 3` as the first item), and so was the clone bar:
 pasting `https://github.com/OWASP/NodeGoat` cloned the repository, filled the field with the clone
@@ -705,7 +742,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 82 |
+| console | `pnpm --filter @proofgate/console run test` | 117 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

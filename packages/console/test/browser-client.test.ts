@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startConsole, type StartedConsole } from '../src/server';
 import { createUploadStore } from '../src/upload';
 import type { GitRunner } from '../src/clone';
+import { createHistoryStore } from '../src/history';
 
 /**
  * Smoke test for `public/app.js`.
@@ -712,5 +713,198 @@ describe('console client (clone from a link)', () => {
     await until(() => harness.get('status').textContent.includes('clone failed'));
     expect(harness.get('status').className).toContain('error');
     expect(harness.get('root-dir').value).toBe(before);
+  });
+});
+
+describe('console client (files view)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    started = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+  });
+
+  function withClass(node: FakeNode, className: string): FakeNode[] {
+    const found: FakeNode[] = [];
+    for (const child of node.children) {
+      if (child.className.split(' ').includes(className)) found.push(child);
+      found.push(...withClass(child, className));
+    }
+    return found;
+  }
+
+  function markedFiles(): FakeNode[] {
+    return withClass(harness.get('files-tree'), 'tree-file').filter((node) => / (critical|high|medium)/.test(node.className));
+  }
+
+  it('lists the repository files and marks the ones with problems', async () => {
+    expect(harness.get('files-button').disabled).toBe(true);
+
+    harness.get('scan-form').dispatch('submit');
+    await until(() => harness.get('layout').hidden === false, 60_000);
+    expect(harness.get('files-button').disabled).toBe(false);
+
+    harness.get('files-button').dispatch('click');
+    await until(() => withClass(harness.get('files-tree'), 'tree-file').length > 0);
+
+    expect(withClass(harness.get('files-tree'), 'tree-file').length).toBeGreaterThan(5);
+    expect(markedFiles().length).toBeGreaterThan(0);
+    expect(harness.get('files-status').textContent).toContain('with problems');
+    expect(harness.get('files-modal').hidden).toBe(false);
+  });
+
+  it('shows a file with the problem lines marked, and opens the finding from it', async () => {
+    markedFiles()[0]!.dispatch('click');
+    await until(() => withClass(harness.get('files-view'), 'code-line').length > 0);
+
+    const problemLines = withClass(harness.get('files-view'), 'code-line').filter((node) =>
+      / (critical|high|medium)/.test(node.className),
+    );
+    expect(problemLines.length).toBeGreaterThan(0);
+    expect(withClass(harness.get('files-view'), 'code-jump').length).toBeGreaterThan(0);
+
+    problemLines[0]!.dispatch('click');
+    expect(harness.get('files-open-finding').disabled).toBe(false);
+
+    harness.get('files-open-finding').dispatch('click');
+    expect(harness.get('files-modal').hidden).toBe(true);
+  });
+
+  it('jumps to the line of the selected finding from the detail panel', async () => {
+    const button = withClass(harness.get('detail'), 'mini')[0];
+    expect(button).toBeDefined();
+
+    button!.dispatch('click');
+    await until(
+      () => harness.get('files-modal').hidden === false && withClass(harness.get('files-view'), 'code-line').length > 0,
+    );
+
+    const focused = withClass(harness.get('files-view'), 'code-line').filter((node) => node.className.includes('focus'));
+    expect(focused.length).toBe(1);
+  });
+});
+
+describe('console client (scan history)', () => {
+  let started: StartedConsole;
+  let workspace: string;
+  let repo: string;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    workspace = fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'proofgate-history-client-'));
+    repo = path.join(workspace, 'repo');
+    fs.cpSync(fixture, repo, { recursive: true });
+
+    started = await startConsole({
+      port: 0,
+      defaultRoot: repo,
+      fixtures: [],
+      history: createHistoryStore(path.join(workspace, 'history')),
+    });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  async function scanOnce(): Promise<void> {
+    // Clearing the status first makes "scanned …" a fresh signal rather than the previous scan's.
+    harness.get('status').textContent = '';
+    harness.get('scan-form').dispatch('submit');
+    await until(() => harness.get('status').textContent.startsWith('scanned'), 60_000);
+  }
+
+  async function openHistory(): Promise<void> {
+    harness.get('history-button').dispatch('click');
+    await until(() => harness.get('history-modal').hidden === false);
+    // The list holds either rows or the "nothing saved" note; both mean the list is rendered.
+    await until(() => harness.get('history-list').children.length > 0, 20_000);
+  }
+
+  /** Buttons of the newest rows first: [open, compare, delete] per row. */
+  function rowButtons(): FakeNode[] {
+    return harness.get('history-list').find('button');
+  }
+
+  function diffText(): string {
+    const pane = harness.get('history-diff');
+    const parts: string[] = [];
+    const walk = (node: FakeNode): void => {
+      // `el()` puts text on the element itself, so both kinds of node carry text.
+      if (node.textContent) parts.push(node.textContent);
+      for (const child of node.children) walk(child);
+    };
+    walk(pane);
+    return parts.join(' ');
+  }
+
+  it('saves every scan and lists them newest first', async () => {
+    await scanOnce();
+    await scanOnce();
+    await openHistory();
+
+    expect(rowButtons().length).toBe(6);
+    expect(harness.get('history-status').textContent).toContain('2 saved scan(s)');
+    expect(harness.get('history-list').find('li').length).toBe(2);
+  });
+
+  it('says nothing changed between two scans of the same code', async () => {
+    await openHistory();
+    rowButtons()[4]!.dispatch('click'); // compare the older scan with the one on screen
+    await until(() => diffText().includes('Nothing changed'), 20_000);
+    expect(diffText()).toContain('0 new');
+  });
+
+  it('shows what was fixed when a file with problems is removed', async () => {
+    const scan = await fetch(`${started.url}/api/scan`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rootDir: repo, saveHistory: false }),
+    });
+    const body = (await scan.json()) as { result: { findings: Array<{ filePath: string }> } };
+    const offender = body.result.findings[0]!.filePath;
+    expect(body.result.findings.length).toBeGreaterThan(0);
+    fs.rmSync(path.isAbsolute(offender) ? offender : path.join(repo, offender));
+
+    await scanOnce();
+    await openHistory();
+    expect(harness.get('history-status').textContent).toContain('3 saved scan(s)');
+
+    // Row 2 is the oldest scan, which still had the file.
+    rowButtons()[7]!.dispatch('click');
+    await until(() => diffText().includes('Fixed since then'), 20_000);
+    expect(diffText()).toContain('fixed');
+    expect(harness.get('history-diff').find('li').length).toBeGreaterThan(0);
+  });
+
+  it('opens a saved scan onto the main view', async () => {
+    await openHistory();
+    rowButtons()[3]!.dispatch('click'); // open the middle scan
+
+    await until(() => harness.get('history-modal').hidden === true, 20_000);
+    expect(harness.get('status').textContent).toContain('opened the scan saved on');
+    expect(harness.get('layout').hidden).toBe(false);
+    expect(harness.get('findings-count').textContent).toBeTruthy();
+  });
+
+  it('deletes a saved scan', async () => {
+    await openHistory();
+    const before = harness.get('history-list').find('li').length;
+    expect(before).toBe(3);
+
+    rowButtons()[2]!.dispatch('click'); // delete the newest scan
+    await until(() => harness.get('history-list').find('li').length === before - 1, 20_000);
+    expect(harness.get('history-status').textContent).toContain(`${before - 1} saved scan(s)`);
   });
 });

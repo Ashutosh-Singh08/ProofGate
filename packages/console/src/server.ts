@@ -3,6 +3,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { locate, LocateError, type LocateRequest } from './locate';
 import { cloneRepository, CloneError, type GitRunner } from './clone';
+import { listFiles, readFileForView, FilesError } from './files';
+import { createHistoryStore, diffScans, HistoryError, type HistoryStore } from './history';
 import { createUploadStore, MAX_UPLOAD_FILE_BYTES, UploadError, type UploadStore } from './upload';
 import { ALL_RULES, analyze, toMarkdown, toSarifJson } from '@proofgate/core';
 import type { ScanMode } from '@proofgate/types';
@@ -22,6 +24,8 @@ export interface ConsoleOptions {
   cloneBaseDir?: string;
   /** Test seam: replaces the real `git` for `POST /api/clone`. */
   cloneGit?: GitRunner;
+  /** Where scans are saved; defaults to `~/.proofgate/console-scans`. */
+  history?: HistoryStore;
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -193,6 +197,7 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
   const fixtures = options.fixtures ?? [];
   const publicDir = options.publicDir ?? path.resolve(__dirname, '..', 'public');
   const uploads = options.uploads ?? createUploadStore();
+  const history = options.history ?? createHistoryStore();
 
   /**
    * Folder upload: `POST /api/upload` opens a session, `PUT /api/upload/<id>?path=<relative>`
@@ -301,6 +306,32 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       return;
     }
 
+    if (route === '/api/tree' || route === '/api/file') {
+      if (request.method !== 'GET') {
+        sendJson(response, 405, { error: 'method not allowed' });
+        return;
+      }
+      if (!originAllowed(request)) {
+        sendJson(response, 403, { error: 'cross-origin file requests are refused' });
+        return;
+      }
+
+      try {
+        if (route === '/api/tree') {
+          const requested = url.searchParams.get('root');
+          sendJson(response, 200, listFiles(requested && requested.length > 0 ? requested : defaultRoot));
+        } else {
+          const requested = url.searchParams.get('path') ?? '';
+          const root = url.searchParams.get('root');
+          sendJson(response, 200, readFileForView(requested, root && root.length > 0 ? root : undefined));
+        }
+      } catch (error) {
+        const status = error instanceof FilesError ? error.status : 500;
+        sendJson(response, status, { error: (error as Error).message });
+      }
+      return;
+    }
+
     if (route === '/api/upload' || route.startsWith('/api/upload/')) {
       void handleUpload(request, response, url, route);
       return;
@@ -400,7 +431,36 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       void (async (): Promise<void> => {
         try {
           const raw = await readBody(request);
-          const body = (raw ? JSON.parse(raw) : {}) as Partial<ScanRequest> & { format?: string };
+          const body = (raw ? JSON.parse(raw) : {}) as Partial<ScanRequest> & {
+            format?: string;
+            saveHistory?: boolean;
+            historyId?: unknown;
+          };
+          // Only a scan is saved; a report re-runs the engine and must not add a second copy.
+          const saveHistory = route === '/api/scan' && body.saveHistory !== false;
+
+          // A report for a saved scan renders that saved result, so the export says what the
+          // scan on screen says even if the repository has changed since.
+          const historyId = typeof body.historyId === 'string' && body.historyId.length > 0 ? body.historyId : null;
+          if (route === '/api/report' && historyId) {
+            if (!originAllowed(request)) {
+              sendJson(response, 403, { error: 'cross-origin report requests are refused' });
+              return;
+            }
+            const saved = history.get(historyId);
+            const savedFormat = body.format === 'markdown' ? 'markdown' : 'sarif';
+            const savedText = savedFormat === 'markdown' ? toMarkdown(saved.result) : toSarifJson(saved.result);
+            response.writeHead(200, {
+              'content-type':
+                savedFormat === 'markdown'
+                  ? 'text/markdown; charset=utf-8'
+                  : 'application/sarif+json; charset=utf-8',
+              'content-length': Buffer.byteLength(savedText),
+              'cache-control': 'no-store',
+            });
+            response.end(savedText);
+            return;
+          }
           const rootDir = typeof body.rootDir === 'string' && body.rootDir.length > 0 ? body.rootDir : defaultRoot;
           const absolute = path.resolve(rootDir);
 
@@ -435,11 +495,68 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
             return;
           }
 
-          sendJson(response, 200, { result });
+          sendJson(response, 200, { result, historyId: saveHistory ? history.save(result).id : null });
         } catch (error) {
-          sendJson(response, 500, { error: (error as Error).message });
+          const status = error instanceof HistoryError ? error.status : 500;
+          sendJson(response, status, { error: (error as Error).message });
         }
       })();
+      return;
+    }
+
+    if (route === '/api/history' || route.startsWith('/api/history/') || route === '/api/diff') {
+      if (!originAllowed(request)) {
+        sendJson(response, 403, { error: 'cross-origin history requests are refused' });
+        return;
+      }
+
+      try {
+        if (route === '/api/history') {
+          if (request.method === 'GET') {
+            const root = url.searchParams.get('root');
+            sendJson(response, 200, { entries: history.list(root && root.length > 0 ? root : undefined) });
+            return;
+          }
+          if (request.method === 'DELETE') {
+            const root = url.searchParams.get('root');
+            sendJson(response, 200, { removed: history.clear(root && root.length > 0 ? root : undefined) });
+            return;
+          }
+          sendJson(response, 405, { error: 'method not allowed' });
+          return;
+        }
+
+        if (route === '/api/diff') {
+          if (request.method !== 'GET') {
+            sendJson(response, 405, { error: 'method not allowed' });
+            return;
+          }
+          const from = url.searchParams.get('from') ?? '';
+          const to = url.searchParams.get('to') ?? '';
+          if (!from || !to) {
+            sendJson(response, 400, { error: 'both from and to are required' });
+            return;
+          }
+          sendJson(response, 200, diffScans(history.get(from).result, history.get(to).result));
+          return;
+        }
+
+        const id = route.slice('/api/history/'.length);
+        if (request.method === 'GET') {
+          const { result, ...entry } = history.get(id);
+          sendJson(response, 200, { entry, result });
+          return;
+        }
+        if (request.method === 'DELETE') {
+          const removed = history.remove(id);
+          sendJson(response, removed ? 200 : 404, removed ? { removed: true } : { error: 'no such scan' });
+          return;
+        }
+        sendJson(response, 405, { error: 'method not allowed' });
+      } catch (error) {
+        const status = error instanceof HistoryError ? error.status : 500;
+        sendJson(response, status, { error: (error as Error).message });
+      }
       return;
     }
 

@@ -15,7 +15,17 @@
           <p class="tagline">Deterministic security gate &middot; exploit-verified findings</p>
         </div>
       </div>
-      <span id="engine-info" class="topbar-note">ProofGate engine &middot; local console</span>
+      <div class="topbar-end">
+        <span id="engine-info" class="topbar-note">ProofGate engine &middot; local console</span>
+        <button
+          type="button"
+          class="ghost"
+          id="history-button"
+          title="Scans saved from earlier runs, and what changed between them"
+        >
+          Scan history
+        </button>
+      </div>
     </header>
 
     <form class="scan-bar" id="scan-form">
@@ -108,6 +118,15 @@
           >
             Explain in plain language
           </button>
+          <button
+            type="button"
+            class="ghost"
+            id="files-button"
+            disabled
+            title="Browse the repository's files and see the problem lines in their code"
+          >
+            Browse files
+          </button>
         </div>
       </div>
       <div class="group">
@@ -168,6 +187,51 @@
 
         <footer class="modal-foot">
           <button type="button" id="plain-done">Close</button>
+        </footer>
+      </div>
+    </div>
+
+    <div class="modal" id="files-modal" hidden role="dialog" aria-modal="true" aria-labelledby="files-title">
+      <div class="modal-card files-card">
+        <header class="modal-head">
+          <h2 id="files-title">Files in this repository</h2>
+          <button type="button" class="ghost" id="files-close" aria-label="Close the file browser">&times;</button>
+        </header>
+
+        <div class="files-body">
+          <aside class="files-tree" id="files-tree"></aside>
+          <section class="files-view" id="files-view">
+            <p class="empty">Pick a file to see its code.</p>
+          </section>
+        </div>
+
+        <footer class="modal-foot">
+          <p class="files-status" id="files-status"></p>
+          <div class="files-actions">
+            <button type="button" class="ghost" id="files-open-finding" disabled>Open this finding</button>
+            <button type="button" id="files-done">Close</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <div class="modal" id="history-modal" hidden role="dialog" aria-modal="true" aria-labelledby="history-title">
+      <div class="modal-card history-card">
+        <header class="modal-head">
+          <h2 id="history-title">Saved scans for this repository</h2>
+          <button type="button" class="ghost" id="history-close" aria-label="Close the scan history">&times;</button>
+        </header>
+
+        <div class="history-body">
+          <aside class="history-list" id="history-list"></aside>
+          <section class="history-diff" id="history-diff"></section>
+        </div>
+
+        <footer class="modal-foot">
+          <p class="files-status" id="history-status"></p>
+          <div class="files-actions">
+            <button type="button" id="history-done">Close</button>
+          </div>
         </footer>
       </div>
     </div>

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { startConsole, type StartedConsole } from '../src/server';
 import type { GitRunner } from '../src/clone';
+import { createHistoryStore } from '../src/history';
 import {
   createUploadStore,
   MAX_UPLOAD_DEPTH,
@@ -251,6 +252,228 @@ describe('console server', () => {
     });
   });
 
+
+
+
+  describe('scan history and diff', () => {
+    let historyStarted: StartedConsole;
+    let workspace: string;
+    let store: ReturnType<typeof createHistoryStore>;
+
+    beforeAll(async () => {
+      workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-history-route-'));
+      store = createHistoryStore(path.join(workspace, 'history'));
+      historyStarted = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [], history: store });
+    });
+
+    afterAll(async () => {
+      await historyStarted.close();
+      fs.rmSync(workspace, { recursive: true, force: true });
+    });
+
+    async function scan(body: Record<string, unknown> = {}): Promise<{ status: number; body: any }> {
+      const response = await fetch(`${historyStarted.url}/api/scan`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rootDir: fixture, ...body }),
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    it('saves every scan unless asked not to, and lists them', async () => {
+      const skipped = await scan({ saveHistory: false });
+      expect(skipped.status).toBe(200);
+      expect(skipped.body.historyId).toBeNull();
+      expect(store.list().length).toBe(0);
+
+      const saved = await scan();
+      expect(typeof saved.body.historyId).toBe('string');
+
+      const response = await fetch(`${historyStarted.url}/api/history?root=${encodeURIComponent(fixture)}`);
+      const body = (await response.json()) as { entries: Array<{ id: string; findings: number }> };
+      expect(response.status).toBe(200);
+      expect(body.entries.length).toBe(1);
+      expect(body.entries[0]!.id).toBe(saved.body.historyId);
+      expect(body.entries[0]!.findings).toBe(saved.body.result.findings.length);
+    });
+
+    it('reads a saved scan back and diffs two scans', async () => {
+      const one = await scan();
+      const two = await scan();
+
+      const loaded = await fetch(`${historyStarted.url}/api/history/${two.body.historyId}`);
+      const loadedBody = (await loaded.json()) as { entry: { id: string }; result: { findings: unknown[] } };
+      expect(loaded.status).toBe(200);
+      expect(loadedBody.entry.id).toBe(two.body.historyId);
+      expect(loadedBody.result.findings.length).toBe(two.body.result.findings.length);
+
+      const diffResponse = await fetch(
+        `${historyStarted.url}/api/diff?from=${one.body.historyId}&to=${two.body.historyId}`,
+      );
+      const diff = (await diffResponse.json()) as {
+        added: unknown[];
+        fixed: unknown[];
+        changed: unknown[];
+        unchanged: number;
+      };
+      expect(diffResponse.status).toBe(200);
+      expect(diff.added).toEqual([]);
+      expect(diff.fixed).toEqual([]);
+      expect(diff.changed).toEqual([]);
+      expect(diff.unchanged).toBe(one.body.result.findings.length);
+    });
+
+    it('deletes a saved scan', async () => {
+      const saved = await scan();
+
+      const removed = await fetch(`${historyStarted.url}/api/history/${saved.body.historyId}`, { method: 'DELETE' });
+      expect(removed.status).toBe(200);
+
+      expect((await fetch(`${historyStarted.url}/api/history/${saved.body.historyId}`)).status).toBe(404);
+      expect(
+        (await fetch(`${historyStarted.url}/api/history/${saved.body.historyId}`, { method: 'DELETE' })).status,
+      ).toBe(404);
+    });
+
+    it('renders a report from a saved scan without scanning or saving again', async () => {
+      const saved = await scan();
+      const before = store.list().length;
+
+      const sarif = await fetch(`${historyStarted.url}/api/report`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        // A path that is not a directory proves the saved result is rendered, not a new scan.
+        body: JSON.stringify({ historyId: saved.body.historyId, format: 'sarif', rootDir: '/no/such/dir' }),
+      });
+      expect(sarif.status).toBe(200);
+      expect(sarif.headers.get('content-type')).toContain('sarif+json');
+      const sarifText = await sarif.text();
+      expect(JSON.parse(sarifText)).toHaveProperty('runs');
+      expect(sarifText).toContain(saved.body.result.findings[0].ruleId);
+
+      const markdown = await fetch(`${historyStarted.url}/api/report`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ historyId: saved.body.historyId, format: 'markdown' }),
+      });
+      expect(markdown.status).toBe(200);
+      expect(await markdown.text()).toContain('ProofGate');
+
+      expect(store.list().length).toBe(before);
+
+      const missing = await fetch(`${historyStarted.url}/api/report`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ historyId: 'missing-scan', format: 'sarif' }),
+      });
+      expect(missing.status).toBe(404);
+
+      const foreign = await fetch(`${historyStarted.url}/api/report`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'http://evil.example' },
+        body: JSON.stringify({ historyId: saved.body.historyId, format: 'sarif' }),
+      });
+      expect(foreign.status).toBe(403);
+    });
+
+    it('refuses what it cannot do', async () => {
+      expect((await fetch(`${historyStarted.url}/api/diff?from=x`)).status).toBe(400);
+      expect((await fetch(`${historyStarted.url}/api/diff?from=nope&to=nope`)).status).toBe(404);
+      expect((await fetch(`${historyStarted.url}/api/history/bad%20id`)).status).toBe(400);
+      expect((await fetch(`${historyStarted.url}/api/history/missing-scan`)).status).toBe(404);
+      expect((await fetch(`${historyStarted.url}/api/history`, { method: 'POST' })).status).toBe(405);
+
+      const foreign = await fetch(`${historyStarted.url}/api/history`, { headers: { origin: 'http://evil.example' } });
+      expect(foreign.status).toBe(403);
+    });
+  });
+
+  describe('GET /api/tree and GET /api/file', () => {
+    let filesStarted: StartedConsole;
+    let workspace: string;
+    let outside: string;
+
+    beforeAll(async () => {
+      workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-files-route-'));
+      outside = path.join(path.dirname(workspace), 'proofgate-outside.txt');
+      fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(workspace, 'node_modules', 'pkg'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'src', 'app.js'), 'const a = 1;\nconst secret = "AKIA";\n');
+      fs.writeFileSync(path.join(workspace, 'README.md'), '# demo\n');
+      fs.writeFileSync(path.join(workspace, 'big.txt'), 'x'.repeat(600 * 1024));
+      fs.writeFileSync(path.join(workspace, 'binary.bin'), Buffer.from([1, 0, 2]));
+      fs.writeFileSync(path.join(workspace, 'node_modules', 'pkg', 'index.js'), '1');
+      fs.writeFileSync(outside, 'not yours');
+
+      filesStarted = await startConsole({ port: 0, defaultRoot: workspace, fixtures: [] });
+    });
+
+    afterAll(async () => {
+      await filesStarted.close();
+      fs.rmSync(workspace, { recursive: true, force: true });
+      fs.rmSync(outside, { force: true });
+    });
+
+    function fileUrl(target: string, root?: string): string {
+      const query = `path=${encodeURIComponent(target)}${root ? `&root=${encodeURIComponent(root)}` : ''}`;
+      return `${filesStarted.url}/api/file?${query}`;
+    }
+
+    it('lists the repository files without the dependency folders', async () => {
+      const response = await fetch(`${filesStarted.url}/api/tree`);
+      const body = (await response.json()) as {
+        root: string;
+        files: Array<{ path: string }>;
+        truncated: boolean;
+      };
+
+      expect(response.status).toBe(200);
+      expect(body.root).toBe(path.resolve(workspace));
+      expect(body.files.map((file) => file.path)).toEqual([
+        'README.md',
+        'big.txt',
+        'binary.bin',
+        'src/app.js',
+      ]);
+      expect(body.truncated).toBe(false);
+    });
+
+    it('reads a text file and reports what it cannot show', async () => {
+      const ok = await fetch(fileUrl(path.join(workspace, 'src', 'app.js'), workspace));
+      const okBody = (await ok.json()) as { relative: string; content: string; binary: boolean };
+      expect(ok.status).toBe(200);
+      expect(okBody.relative).toBe('src/app.js');
+      expect(okBody.content).toContain('const secret');
+      expect(okBody.binary).toBe(false);
+
+      const big = await fetch(fileUrl(path.join(workspace, 'big.txt'), workspace));
+      expect(big.status).toBe(200);
+      expect(((await big.json()) as { truncated: boolean }).truncated).toBe(true);
+
+      const binary = await fetch(fileUrl(path.join(workspace, 'binary.bin'), workspace));
+      expect(binary.status).toBe(200);
+      expect(((await binary.json()) as { binary: boolean }).binary).toBe(true);
+    });
+
+    it('refuses a file outside the repository, a folder and a missing file', async () => {
+      expect((await fetch(fileUrl(outside, workspace))).status).toBe(403);
+      expect((await fetch(fileUrl(workspace, workspace))).status).toBe(400);
+      expect((await fetch(fileUrl(path.join(workspace, 'nope.txt'), workspace))).status).toBe(404);
+    });
+
+    it('refuses a foreign origin and a method other than GET', async () => {
+      const foreign = await fetch(`${filesStarted.url}/api/tree`, { headers: { origin: 'http://evil.example' } });
+      expect(foreign.status).toBe(403);
+
+      const foreignFile = await fetch(fileUrl(path.join(workspace, 'README.md'), workspace), {
+        headers: { origin: 'http://evil.example' },
+      });
+      expect(foreignFile.status).toBe(403);
+
+      expect((await fetch(`${filesStarted.url}/api/file`, { method: 'POST' })).status).toBe(405);
+      expect((await fetch(`${filesStarted.url}/api/tree`, { method: 'POST' })).status).toBe(405);
+    });
+  });
 
   describe('POST /api/clone', () => {
     let cloneStarted: StartedConsole;

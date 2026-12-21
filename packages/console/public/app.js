@@ -8,6 +8,8 @@
     lastPayload: null,
     selectedId: null,
     selectedStep: null,
+    /** True when what is on screen is a saved scan that was opened, not a scan just run. */
+    savedView: false,
     filters: {
       severity: 'ALL',
       gate: 'ALL',
@@ -77,12 +79,16 @@
     });
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || `scan failed (${response.status})`);
-    return body.result;
+    return body;
   }
 
   /** Re-runs the last scan and returns a rendered report (SARIF / Markdown). */
   async function requestReport(format) {
-    const payload = { ...(state.lastPayload ?? {}), format };
+    // A saved scan is exported as it was saved; anything else is re-scanned.
+    const payload =
+      state.savedView && currentHistoryId
+        ? { historyId: currentHistoryId, format }
+        : { ...(state.lastPayload ?? {}), format };
     const response = await fetch('/api/report', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -308,6 +314,14 @@
         badge(finding.severity, finding.severity),
         badge(finding.gateAction, finding.gateAction),
         el('span', { class: 'loc', text: `${finding.filePath}:${finding.startLine}-${finding.endLine}` }),
+        el('button', {
+          class: 'ghost mini',
+          type: 'button',
+          text: 'Show in file',
+          onClick: () => {
+            void openFilesModal(finding.filePath, finding.startLine);
+          },
+        }),
       ]),
     );
 
@@ -720,7 +734,7 @@
   async function downloadSarif() {
     const button = document.getElementById('download-sarif');
     button.disabled = true;
-    setStatus('rendering SARIF (re-running the scan)…', false);
+    setStatus(state.savedView ? 'rendering SARIF from the saved scan…' : 'rendering SARIF (re-running the scan)…', false);
     try {
       const sarif = await requestReport('sarif');
       downloadBlob(sarif, 'proofgate.sarif', 'application/sarif+json');
@@ -735,7 +749,10 @@
   async function copyMarkdown() {
     const button = document.getElementById('copy-markdown');
     button.disabled = true;
-    setStatus('rendering PR comment (re-running the scan)…', false);
+    setStatus(
+      state.savedView ? 'rendering PR comment from the saved scan…' : 'rendering PR comment (re-running the scan)…',
+      false,
+    );
     try {
       const markdown = await requestReport('markdown');
       if (navigator.clipboard?.writeText) {
@@ -971,6 +988,501 @@
   }
 
 
+  /* --------------------------------------------------------------- files */
+
+  const fileTree = { root: null, files: [], truncated: false, open: new Set(), loadedFor: null };
+  /** Line number to the row element of the file currently on screen. */
+  let codeRows = new Map();
+  let focusedRow = null;
+  let filesFocusFinding = null;
+
+  function findingsByFile() {
+    const map = new Map();
+    for (const finding of state.result?.findings ?? []) {
+      const list = map.get(finding.filePath) ?? [];
+      list.push(finding);
+      map.set(finding.filePath, list);
+    }
+    return map;
+  }
+
+  const SEVERITY_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+
+  function worstSeverity(findings) {
+    let worst = 'INFO';
+    for (const finding of findings) {
+      if (SEVERITY_RANK[finding.severity] < SEVERITY_RANK[worst]) worst = finding.severity;
+    }
+    return worst;
+  }
+
+  function buildTree(files) {
+    const root = { name: '', dirs: new Map(), files: [] };
+    for (const file of files) {
+      const parts = file.path.split('/');
+      let node = root;
+      for (let index = 0; index < parts.length - 1; index += 1) {
+        const dir = parts[index];
+        if (!node.dirs.has(dir)) node.dirs.set(dir, { name: dir, dirs: new Map(), files: [] });
+        node = node.dirs.get(dir);
+      }
+      node.files.push({ name: parts[parts.length - 1], path: file.path, size: file.size });
+    }
+    return root;
+  }
+
+  /** Directories that lead to at least one file with a finding. */
+  function defectiveDirs(files) {
+    const dirs = new Set();
+    const byFile = findingsByFile();
+    for (const file of files) {
+      if (!byFile.has(file.path)) continue;
+      const parts = file.path.split('/');
+      let current = '';
+      for (let index = 0; index < parts.length - 1; index += 1) {
+        current = current ? `${current}/${parts[index]}` : parts[index];
+        dirs.add(current);
+      }
+    }
+    return dirs;
+  }
+
+  function renderTreeNode(node, prefix, container, byFile) {
+    const list = el('ul', { class: 'tree-list' });
+
+    const dirs = [...node.dirs.values()].sort((left, right) => (left.name < right.name ? -1 : 1));
+    for (const dir of dirs) {
+      const dirPath = prefix ? `${prefix}/${dir.name}` : dir.name;
+      const open = fileTree.open.has(dirPath);
+      const item = el('li', { class: 'tree-item' });
+      const toggle = el('button', { class: open ? 'tree-dir open' : 'tree-dir', type: 'button' }, [
+        el('span', { class: 'tree-caret', text: open ? '▾' : '▸' }),
+        el('span', { text: dir.name }),
+      ]);
+      const children = el('div', { class: 'tree-children' });
+      renderTreeNode(dir, dirPath, children, byFile);
+      children.hidden = !open;
+      toggle.addEventListener('click', () => {
+        const nowOpen = children.hidden;
+        children.hidden = !nowOpen;
+        toggle.className = nowOpen ? 'tree-dir open' : 'tree-dir';
+        toggle.firstChild.textContent = nowOpen ? '▾' : '▸';
+        if (nowOpen) fileTree.open.add(dirPath);
+        else fileTree.open.delete(dirPath);
+      });
+      item.append(toggle, children);
+      list.append(item);
+    }
+
+    const files = [...node.files].sort((left, right) => (left.name < right.name ? -1 : 1));
+    for (const file of files) {
+      const findings = byFile.get(file.path) ?? [];
+      const worst = findings.length > 0 ? worstSeverity(findings) : null;
+      const item = el('li', { class: findings.length > 0 ? 'tree-item has-finding' : 'tree-item' }, [
+        el(
+          'button',
+          {
+            class: findings.length > 0 ? `tree-file ${worst.toLowerCase()}` : 'tree-file',
+            type: 'button',
+            title: findings.length > 0 ? `${findings.length} problem(s) in this file` : file.path,
+            onClick: () => {
+              void openFile(file.path, null);
+            },
+          },
+          [
+            el('span', { class: 'tree-name', text: file.name }),
+            findings.length > 0
+              ? el('span', { class: `tree-count ${worst.toLowerCase()}`, text: String(findings.length) })
+              : null,
+          ],
+        ),
+      ]);
+      list.append(item);
+    }
+
+    container.append(list);
+  }
+
+  function renderFileTree() {
+    const container = document.getElementById('files-tree');
+    clear(container);
+    const byFile = findingsByFile();
+    const tree = buildTree(fileTree.files);
+
+    if (fileTree.files.length === 0) {
+      container.append(el('p', { class: 'empty', text: 'No files were found here.' }));
+      return;
+    }
+
+    // Open every folder that leads to a problem; the rest start closed.
+    fileTree.open = defectiveDirs(fileTree.files);
+    renderTreeNode(tree, '', container, byFile);
+
+    const defective = fileTree.files.filter((file) => byFile.has(file.path)).length;
+    setFilesStatus(
+      `${fileTree.files.length} files, ${defective} with problems${fileTree.truncated ? ' (list truncated)' : ''}`,
+      false,
+    );
+  }
+
+  function setFilesStatus(message, isError) {
+    const status = document.getElementById('files-status');
+    status.textContent = message;
+    status.className = isError ? 'files-status error' : 'files-status';
+  }
+
+  async function openFile(relativePath, focusLine) {
+    const view = document.getElementById('files-view');
+    clear(view);
+    filesFocusFinding = null;
+    document.getElementById('files-open-finding').disabled = true;
+    setFilesStatus(`loading ${relativePath}…`, false);
+
+    try {
+      const response = await fetch(
+        `/api/file?path=${encodeURIComponent(`${fileTree.root}/${relativePath}`)}&root=${encodeURIComponent(fileTree.root)}`,
+      );
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `could not read the file (${response.status})`);
+
+      if (body.truncated) {
+        view.append(el('p', { class: 'empty', text: `${relativePath} is too large to show (${body.size} bytes).` }));
+        setFilesStatus(relativePath, false);
+        return;
+      }
+      if (body.binary) {
+        view.append(el('p', { class: 'empty', text: `${relativePath} is not a text file.` }));
+        setFilesStatus(relativePath, false);
+        return;
+      }
+
+      const findings = findingsByFile().get(relativePath) ?? [];
+      const byLine = new Map();
+      for (const finding of findings) {
+        const last = Math.max(finding.startLine, finding.endLine);
+        for (let line = finding.startLine; line <= last; line += 1) {
+          const list = byLine.get(line) ?? [];
+          list.push(finding);
+          byLine.set(line, list);
+        }
+      }
+
+      const head = el('div', { class: 'code-head' }, [
+        el('span', { class: 'code-path', text: relativePath }),
+        findings.length > 0
+          ? el('span', {
+              class: 'code-summary',
+              text: `${findings.length} problem(s) · worst: ${worstSeverity(findings).toLowerCase()}`,
+            })
+          : el('span', { class: 'code-summary', text: 'no problems' }),
+      ]);
+      view.append(head);
+
+      const jump = el('div', { class: 'code-jumps' });
+      for (const finding of findings) {
+        jump.append(
+          el('button', {
+            class: `code-jump ${finding.severity.toLowerCase()}`,
+            type: 'button',
+            text: `${finding.severity} · line ${finding.startLine} · ${finding.title}`,
+            onClick: () => focusCodeLine(finding.startLine),
+          }),
+        );
+      }
+      if (findings.length > 0) view.append(jump);
+
+      const code = el('div', { class: 'code' });
+      codeRows = new Map();
+      focusedRow = null;
+      const lines = body.content.split('\n');
+      for (let index = 0; index < lines.length; index += 1) {
+        const number = index + 1;
+        const hits = byLine.get(number) ?? [];
+        const row = el(
+          'div',
+          {
+            class: hits.length > 0 ? `code-line ${worstSeverity(hits).toLowerCase()}` : 'code-line',
+            'data-line': number,
+          },
+          [
+            el('span', { class: 'code-num', text: String(number) }),
+            el('span', { class: 'code-text', text: lines[index].length > 0 ? lines[index] : ' ' }),
+          ],
+        );
+        if (hits.length > 0) {
+          row.addEventListener('click', () => selectFileFinding(hits[0]));
+        }
+        codeRows.set(number, row);
+        code.append(row);
+      }
+      view.append(code);
+
+      setFilesStatus(relativePath, false);
+      if (focusLine) focusCodeLine(focusLine);
+    } catch (error) {
+      view.append(el('p', { class: 'empty', text: error.message }));
+      setFilesStatus(error.message, true);
+    }
+  }
+
+  function focusCodeLine(line) {
+    const row = codeRows.get(Number(line));
+    if (!row) return;
+    if (focusedRow) focusedRow.className = focusedRow.className.replace(' focus', '');
+    row.className = `${row.className} focus`;
+    focusedRow = row;
+    if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
+  }
+
+  function selectFileFinding(finding) {
+    filesFocusFinding = finding;
+    const button = document.getElementById('files-open-finding');
+    button.disabled = false;
+    setFilesStatus(`${finding.title} — ${finding.filePath}:${finding.startLine}`, false);
+  }
+
+  async function openFilesModal(relativePath, line) {
+    if (!state.result) return;
+    const modal = document.getElementById('files-modal');
+    const root = state.result.rootDir;
+
+    if (fileTree.loadedFor !== state.result) {
+      setFilesStatus('listing files…', false);
+      try {
+        const response = await fetch(`/api/tree?root=${encodeURIComponent(root)}`);
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || `could not list files (${response.status})`);
+        fileTree.root = body.root;
+        fileTree.files = body.files;
+        fileTree.truncated = body.truncated;
+        fileTree.loadedFor = state.result;
+      } catch (error) {
+        clear(document.getElementById('files-tree'));
+        setFilesStatus(error.message, true);
+        modal.hidden = false;
+        return;
+      }
+    }
+
+    renderFileTree();
+    clear(document.getElementById('files-view'));
+    document.getElementById('files-view').append(el('p', { class: 'empty', text: 'Pick a file to see its code.' }));
+    document.getElementById('files-open-finding').disabled = true;
+    modal.hidden = false;
+    if (relativePath) await openFile(relativePath, line ?? null);
+  }
+
+  function closeFilesModal() {
+    document.getElementById('files-modal').hidden = true;
+  }
+
+  /* ------------------------------------------------------------- history */
+
+  let historyEntries = [];
+  let currentHistoryId = null;
+
+  function setHistoryStatus(message, isError) {
+    const status = document.getElementById('history-status');
+    status.textContent = message;
+    status.className = isError ? 'files-status error' : 'files-status';
+  }
+
+  function closeHistory() {
+    document.getElementById('history-modal').hidden = true;
+  }
+
+  async function openHistory() {
+    const modal = document.getElementById('history-modal');
+    modal.hidden = false;
+    clear(document.getElementById('history-list'));
+    const pane = document.getElementById('history-diff');
+    clear(pane);
+    pane.append(
+      el('p', { class: 'empty', text: 'Open a saved scan, or compare it with the scan on screen.' }),
+    );
+    setHistoryStatus('loading saved scans…', false);
+
+    try {
+      const root = state.result?.rootDir ?? document.getElementById('root-dir').value.trim();
+      const response = await fetch(`/api/history${root ? `?root=${encodeURIComponent(root)}` : ''}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `could not list scans (${response.status})`);
+      historyEntries = body.entries ?? [];
+      renderHistory();
+    } catch (error) {
+      setHistoryStatus(error.message, true);
+    }
+  }
+
+  function renderHistory() {
+    const list = document.getElementById('history-list');
+    clear(list);
+
+    if (historyEntries.length === 0) {
+      list.append(
+        el('p', {
+          class: 'empty',
+          text: 'No scans are saved for this repository yet. Every scan is saved automatically.',
+        }),
+      );
+      setHistoryStatus('0 saved scans', false);
+      return;
+    }
+
+    for (const entry of historyEntries) {
+      const row = el(
+        'li',
+        { class: entry.id === currentHistoryId ? 'history-row current' : 'history-row' },
+        [
+          el('div', { class: 'history-when' }, [
+            el('span', { class: `badge ${entry.gateStatus}`, text: entry.gateStatus }),
+            el('span', { text: new Date(entry.savedAt).toLocaleString() }),
+            entry.id === currentHistoryId ? el('span', { class: 'muted', text: 'on screen' }) : null,
+          ]),
+          el('div', {
+            class: 'history-meta',
+            text: `${entry.findings} problem(s) · ${entry.filesRead}/${entry.filesTotal} files · ${entry.durationMs} ms · ${entry.mode}`,
+          }),
+          el('div', { class: 'history-actions' }, [
+            el('button', {
+              class: 'ghost mini',
+              type: 'button',
+              text: 'Open',
+              onClick: () => {
+                void loadSavedScan(entry.id);
+              },
+            }),
+            el('button', {
+              class: 'ghost mini',
+              type: 'button',
+              text: 'Compare with current',
+              onClick: () => {
+                void compareWithCurrent(entry);
+              },
+            }),
+            el('button', {
+              class: 'ghost mini',
+              type: 'button',
+              text: 'Delete',
+              onClick: () => {
+                void deleteSavedScan(entry.id);
+              },
+            }),
+          ]),
+        ],
+      );
+      list.append(row);
+    }
+
+    setHistoryStatus(`${historyEntries.length} saved scan(s) for this repository`, false);
+  }
+
+  async function loadSavedScan(id) {
+    try {
+      const response = await fetch(`/api/history/${encodeURIComponent(id)}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `could not load that scan (${response.status})`);
+
+      showResult(body.result, { rootDir: body.result.rootDir, mode: body.result.mode }, id, true);
+      closeHistory();
+      setStatus(`opened the scan saved on ${new Date(body.entry.savedAt).toLocaleString()}`, false);
+    } catch (error) {
+      setHistoryStatus(error.message, true);
+    }
+  }
+
+  async function deleteSavedScan(id) {
+    try {
+      const response = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!response.ok && response.status !== 404) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `could not delete that scan (${response.status})`);
+      }
+      historyEntries = historyEntries.filter((entry) => entry.id !== id);
+      renderHistory();
+    } catch (error) {
+      setHistoryStatus(error.message, true);
+    }
+  }
+
+  async function compareWithCurrent(entry) {
+    const pane = document.getElementById('history-diff');
+    clear(pane);
+
+    if (!currentHistoryId) {
+      pane.append(el('p', { class: 'empty', text: 'The scan on screen is not saved, so there is nothing to compare with.' }));
+      return;
+    }
+    if (entry.id === currentHistoryId) {
+      pane.append(el('p', { class: 'empty', text: 'That is the scan already on screen.' }));
+      return;
+    }
+
+    const current = historyEntries.find((item) => item.id === currentHistoryId);
+    // Older scan first, so "new" means new since then.
+    const entryIsOlder = !current || entry.savedAt <= current.savedAt;
+    const older = entryIsOlder ? entry : current;
+    const newer = entryIsOlder ? current : entry;
+
+    setHistoryStatus('comparing…', false);
+    try {
+      const response = await fetch(
+        `/api/diff?from=${encodeURIComponent(older.id)}&to=${encodeURIComponent(newer.id)}`,
+      );
+      const diff = await response.json();
+      if (!response.ok) throw new Error(diff.error || `could not compare (${response.status})`);
+      renderDiff(diff, older, newer);
+      setHistoryStatus(
+        `compared ${new Date(older.savedAt).toLocaleString()} with ${new Date(newer.savedAt).toLocaleString()}`,
+        false,
+      );
+    } catch (error) {
+      clear(pane);
+      pane.append(el('p', { class: 'empty', text: error.message }));
+      setHistoryStatus(error.message, true);
+    }
+  }
+
+  function renderDiff(diff, older, newer) {
+    const pane = document.getElementById('history-diff');
+    clear(pane);
+
+    pane.append(
+      el('div', { class: 'diff-head' }, [
+        el('div', { class: 'diff-title', text: `${older.gateStatus} → ${newer.gateStatus}` }),
+        el('div', {
+          class: 'diff-counts',
+          text: `${diff.added.length} new · ${diff.fixed.length} fixed · ${diff.changed.length} changed · ${diff.unchanged} unchanged`,
+        }),
+      ]),
+    );
+
+    const groups = [
+      ['New problems', diff.added, 'added'],
+      ['Fixed since then', diff.fixed, 'fixed'],
+      ['Changed', diff.changed.map((change) => change.after), 'changed'],
+    ];
+
+    let listed = 0;
+    for (const [label, items, kind] of groups) {
+      if (items.length === 0) continue;
+      listed += items.length;
+      pane.append(el('h3', { class: 'plain-group', text: `${label} — ${items.length}` }));
+      const list = el('ul', { class: 'diff-list' });
+      for (const finding of items) {
+        list.append(
+          el('li', { class: `diff-item ${kind}` }, [
+            el('span', { class: `badge ${finding.severity}`, text: finding.severity }),
+            el('span', { class: 'diff-text', text: `${finding.title} — ${finding.filePath}:${finding.startLine}` }),
+          ]),
+        );
+      }
+      pane.append(list);
+    }
+
+    if (listed === 0) pane.append(el('p', { class: 'empty', text: 'Nothing changed between the two scans.' }));
+  }
+
   /* --------------------------------------------------------------- clone */
 
   function formatBytes(bytes) {
@@ -1156,6 +1668,32 @@
     }
   }
 
+  /**
+   * Puts a scan on screen — the one just run, or a saved one from history.
+   *
+   * Both go through here so a saved scan shows exactly what a fresh one shows.
+   */
+  function showResult(result, payload, historyId, savedView) {
+    state.result = result;
+    state.lastPayload = payload;
+    state.selectedId = result.findings[0]?.id ?? null;
+    state.selectedStep = null;
+    state.savedView = Boolean(savedView);
+    currentHistoryId = historyId ?? null;
+
+    document.getElementById('layout').hidden = false;
+    document.getElementById('results-toolbar').hidden = false;
+    document.getElementById('plain-summary').disabled = false;
+    document.getElementById('files-button').disabled = false;
+    document.getElementById('download').disabled = false;
+    document.getElementById('download-sarif').disabled = false;
+    document.getElementById('copy-markdown').disabled = false;
+    renderSummary();
+    renderFilters();
+    renderFindings();
+    renderDetail();
+  }
+
   async function handleScan(event) {
     event.preventDefault();
     const button = document.getElementById('scan-button');
@@ -1167,22 +1705,9 @@
 
     try {
       const payload = { rootDir, mode };
-      const result = await runScan(payload);
-      state.result = result;
-      state.lastPayload = payload;
-      state.selectedId = result.findings[0]?.id ?? null;
-      state.selectedStep = null;
-
-      document.getElementById('layout').hidden = false;
-      document.getElementById('results-toolbar').hidden = false;
-      document.getElementById('plain-summary').disabled = false;
-      document.getElementById('download').disabled = false;
-      document.getElementById('download-sarif').disabled = false;
-      document.getElementById('copy-markdown').disabled = false;
-      renderSummary();
-      renderFilters();
-      renderFindings();
-      renderDetail();
+      const body = await runScan(payload);
+      const result = body.result;
+      showResult(result, payload, body.historyId, false);
       setStatus(
         `scanned ${result.filesRead}/${result.filesTotal} files in ${result.durationMs} ms — ${result.findings.length} finding(s)`,
         false,
@@ -1201,6 +1726,30 @@
     document.getElementById('download-sarif').addEventListener('click', downloadSarif);
     document.getElementById('copy-markdown').addEventListener('click', copyMarkdown);
     document.getElementById('plain-summary').addEventListener('click', openPlainSummary);
+    document.getElementById('files-button').addEventListener('click', () => {
+      void openFilesModal();
+    });
+    document.getElementById('files-close').addEventListener('click', closeFilesModal);
+    document.getElementById('files-done').addEventListener('click', closeFilesModal);
+    document.getElementById('files-modal').addEventListener('click', (event) => {
+      if (event.target.id === 'files-modal') closeFilesModal();
+    });
+    document.getElementById('files-open-finding').addEventListener('click', () => {
+      if (!filesFocusFinding) return;
+      state.selectedId = filesFocusFinding.id;
+      state.selectedStep = null;
+      renderFindings();
+      renderDetail();
+      closeFilesModal();
+    });
+    document.getElementById('history-button').addEventListener('click', () => {
+      void openHistory();
+    });
+    document.getElementById('history-close').addEventListener('click', closeHistory);
+    document.getElementById('history-done').addEventListener('click', closeHistory);
+    document.getElementById('history-modal').addEventListener('click', (event) => {
+      if (event.target.id === 'history-modal') closeHistory();
+    });
     document.getElementById('plain-close').addEventListener('click', closePlainSummary);
     document.getElementById('plain-done').addEventListener('click', closePlainSummary);
     document.getElementById('plain-modal').addEventListener('click', (event) => {
@@ -1247,6 +1796,8 @@
       if (event.key !== 'Escape') return;
       if (browse.open) closeBrowser();
       else if (!document.getElementById('plain-modal').hidden) closePlainSummary();
+      else if (!document.getElementById('files-modal').hidden) closeFilesModal();
+      else if (!document.getElementById('history-modal').hidden) closeHistory();
     });
 
     try {
