@@ -322,6 +322,14 @@
             void openFilesModal(finding.filePath, finding.startLine);
           },
         }),
+        el('button', {
+          class: 'ghost mini',
+          type: 'button',
+          text: 'Accept with reason…',
+          onClick: () => {
+            openDecideModal(finding);
+          },
+        }),
       ]),
     );
 
@@ -1688,6 +1696,77 @@
     }
   }
 
+  /* ----------------------------------------------------- accept with reason */
+
+  let decideFindingId = null;
+
+  function setDecideStatus(message, isError) {
+    const status = document.getElementById('decide-status');
+    status.textContent = message;
+    status.className = isError ? 'files-status error' : 'files-status';
+  }
+
+  function closeDecideModal() {
+    document.getElementById('decide-modal').hidden = true;
+    decideFindingId = null;
+  }
+
+  function syncDecideSubmit() {
+    document.getElementById('decide-submit').disabled = !document.getElementById('decide-confirm').checked;
+  }
+
+  function openDecideModal(finding) {
+    decideFindingId = finding.id;
+    document.getElementById('decide-finding').textContent =
+      `${finding.title} — ${finding.filePath}:${finding.startLine} (${finding.cwe})`;
+    document.getElementById('decide-file').textContent = `${state.result.rootDir}/.proofgate/decisions.json`;
+    document.getElementById('decide-type').value = 'accepted_risk';
+    document.getElementById('decide-rationale').value = '';
+    document.getElementById('decide-expires').value = '';
+    document.getElementById('decide-by').value = '';
+    document.getElementById('decide-confirm').checked = false;
+    syncDecideSubmit();
+    setDecideStatus('', false);
+    document.getElementById('decide-modal').hidden = false;
+  }
+
+  async function submitDecision() {
+    const rationale = document.getElementById('decide-rationale').value.trim();
+    if (rationale.length === 0) {
+      setDecideStatus('a reason is required', true);
+      return;
+    }
+
+    const button = document.getElementById('decide-submit');
+    button.disabled = true;
+    setDecideStatus('scanning the repository again, then writing the decision…', false);
+
+    try {
+      const response = await fetch('/api/decide', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          rootDir: state.result.rootDir,
+          findingId: decideFindingId,
+          rationale,
+          decisionType: document.getElementById('decide-type').value,
+          expires: document.getElementById('decide-expires').value.trim() || 'never',
+          by: document.getElementById('decide-by').value.trim(),
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `could not record the decision (${response.status})`);
+
+      closeDecideModal();
+      setStatus(`recorded ${body.decision.decisionType} decision ${body.decision.id} in ${body.file} — scanning again`, false);
+      // The scan on screen was made before the decision, so it is refreshed.
+      await handleScan({ preventDefault: () => {} });
+    } catch (error) {
+      setDecideStatus(error.message, true);
+      button.disabled = false;
+    }
+  }
+
   /* ---------------------------------------------------------- ci snippet */
 
   /** The same plain-ref rule the server applies, so nothing odd reaches a shell or a YAML file. */
@@ -2073,6 +2152,15 @@
       renderDetail();
       closeFilesModal();
     });
+    document.getElementById('decide-close').addEventListener('click', closeDecideModal);
+    document.getElementById('decide-cancel').addEventListener('click', closeDecideModal);
+    document.getElementById('decide-modal').addEventListener('click', (event) => {
+      if (event.target.id === 'decide-modal') closeDecideModal();
+    });
+    document.getElementById('decide-confirm').addEventListener('change', syncDecideSubmit);
+    document.getElementById('decide-submit').addEventListener('click', () => {
+      void submitDecision();
+    });
     document.getElementById('ci-button').addEventListener('click', openCiSnippet);
     document.getElementById('ci-close').addEventListener('click', closeCiSnippet);
     document.getElementById('ci-done').addEventListener('click', closeCiSnippet);
@@ -2142,6 +2230,7 @@
       else if (!document.getElementById('files-modal').hidden) closeFilesModal();
       else if (!document.getElementById('history-modal').hidden) closeHistory();
       else if (!document.getElementById('ci-modal').hidden) closeCiSnippet();
+      else if (!document.getElementById('decide-modal').hidden) closeDecideModal();
     });
 
     try {

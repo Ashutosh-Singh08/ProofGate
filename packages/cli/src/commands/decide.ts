@@ -1,7 +1,10 @@
 import path from 'node:path';
-import { analyze, DecisionStore, defaultDecisionsPath } from '@proofgate/core';
+import { analyze, DecisionStore, defaultDecisionsPath, findFinding, parseExpiry } from '@proofgate/core';
 import type { DecisionRecord, DecisionType, Finding } from '@proofgate/types';
 import type { CliDeps } from '../io';
+
+// The console records decisions through the same two helpers.
+export { findFinding, parseExpiry };
 
 const DECISION_TYPES: DecisionType[] = ['suppress', 'false_positive', 'accepted_risk', 'fixed'];
 
@@ -19,36 +22,8 @@ export interface DecideResult {
   finding?: Finding;
 }
 
-/** `2026-12-31`, `in 90d`, `in 6h`, or `never`. Returns an ISO timestamp or null. */
-export function parseExpiry(value: string | undefined, now: Date): { at: string | null; error?: string } {
-  if (!value || value === 'never') return { at: null };
-
-  const relative = /^in\s+(\d+)\s*([dhw])$/i.exec(value.trim());
-  if (relative) {
-    const amount = Number(relative[1]);
-    const unit = relative[2]!.toLowerCase();
-    const ms = unit === 'h' ? 3_600_000 : unit === 'd' ? 86_400_000 : 604_800_000;
-    return { at: new Date(now.getTime() + amount * ms).toISOString() };
-  }
-
-  const absolute = new Date(value);
-  if (Number.isNaN(absolute.getTime())) {
-    return { at: null, error: `could not understand --expires "${value}" (use 2026-12-31, "in 90d" or "never")` };
-  }
-  return { at: absolute.toISOString() };
-}
-
 function defaultAuthor(deps: CliDeps): string {
   return deps.env.PROOFGATE_USER || deps.env.USERNAME || deps.env.USER || 'cli';
-}
-
-/** Find a finding by id or unique id prefix in a scan result. */
-export function findFinding(findings: Finding[], id: string): { finding?: Finding; ambiguous?: Finding[] } {
-  const exact = findings.find((finding) => finding.id === id);
-  if (exact) return { finding: exact };
-  const matches = findings.filter((finding) => finding.id.endsWith(`:${id}`) || finding.id.includes(id));
-  if (matches.length === 1) return { finding: matches[0] };
-  return { ambiguous: matches };
 }
 
 export function runDecide(deps: CliDeps, id: string, options: DecideOptions = {}): DecideResult {

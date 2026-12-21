@@ -490,6 +490,152 @@ describe('console server', () => {
     });
   });
 
+  describe('POST /api/decide', () => {
+    let decideStarted: StartedConsole;
+    let repo: string;
+
+    beforeAll(async () => {
+      repo = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-decide-'));
+      fs.cpSync(fixture, repo, { recursive: true });
+      decideStarted = await startConsole({ port: 0, defaultRoot: repo, fixtures: [] });
+    });
+
+    afterAll(async () => {
+      await decideStarted.close();
+      fs.rmSync(repo, { recursive: true, force: true });
+    });
+
+    interface FindingRow {
+      id: string;
+      cwe: string;
+      filePath: string;
+      symbolName: string;
+      astHash: string;
+      gateAction: string;
+      decisionId?: string;
+    }
+
+    async function scanRepo(): Promise<{ findings: FindingRow[]; decisionSummary: { suppressed: number } }> {
+      const response = await fetch(`${decideStarted.url}/api/scan`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rootDir: repo, saveHistory: false }),
+      });
+      const body = (await response.json()) as {
+        result: { findings: FindingRow[]; decisionSummary: { suppressed: number } };
+      };
+      return body.result;
+    }
+
+    async function post(body: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
+      const response = await fetch(`${decideStarted.url}/api/decide`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    it('records a decision in the repository and the next scan shows the finding as PASS', async () => {
+      const before = await scanRepo();
+      const finding = before.findings[0]!;
+      expect(finding.gateAction).not.toBe('PASS');
+
+      const recorded = await post({
+        rootDir: repo,
+        findingId: finding.id,
+        rationale: '  internal admin route, reachable only from the VPN  ',
+        by: 'sec-review',
+      });
+      expect(recorded.status).toBe(200);
+      expect(recorded.body.decision.decisionType).toBe('accepted_risk');
+      expect(recorded.body.decision.ruleCwe).toBe(finding.cwe);
+      expect(recorded.body.decision.filePath).toBe(finding.filePath);
+      expect(recorded.body.decision.symbolName).toBe(finding.symbolName);
+      expect(recorded.body.decision.astHash).toBe(finding.astHash);
+      expect(recorded.body.decision.rationale).toBe('internal admin route, reachable only from the VPN');
+      expect(recorded.body.decision.decidedBy).toBe('sec-review');
+      expect(recorded.body.decision.status).toBe('active');
+      expect(recorded.body.decision.expiresAt).toBeNull();
+      expect(recorded.body.file).toBe(path.join(repo, '.proofgate', 'decisions.json'));
+
+      const stored = JSON.parse(fs.readFileSync(recorded.body.file, 'utf8'));
+      expect(stored.schemaVersion).toBe(1);
+      expect(stored.decisions.length).toBe(1);
+
+      // The finding is still reported; it is the gate action that changes.
+      const after = await scanRepo();
+      expect(after.findings.length).toBe(before.findings.length);
+      const decided = after.findings.find((item) => item.id === finding.id)!;
+      expect(decided.gateAction).toBe('PASS');
+      expect(decided.decisionId).toBe(recorded.body.decision.id);
+      expect(after.decisionSummary.suppressed).toBe(1);
+    });
+
+    it('takes an expiry the way the CLI does', async () => {
+      const finding = (await scanRepo()).findings.find((item) => item.decisionId === undefined)!;
+      const recorded = await post({
+        rootDir: repo,
+        findingId: finding.id,
+        rationale: 'time-boxed while the route is rewritten',
+        decisionType: 'false_positive',
+        expires: 'in 10d',
+      });
+      expect(recorded.status).toBe(200);
+      expect(recorded.body.decision.decisionType).toBe('false_positive');
+      const expiresAt = new Date(recorded.body.decision.expiresAt).getTime();
+      const days = (expiresAt - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(9.9);
+      expect(days).toBeLessThan(10.1);
+
+      expect((await post({ rootDir: repo, findingId: finding.id, rationale: 'x', expires: 'someday' })).status).toBe(400);
+    });
+
+    it('refuses what it cannot do and writes nothing', async () => {
+      const file = path.join(repo, '.proofgate', 'decisions.json');
+      const before = (JSON.parse(fs.readFileSync(file, 'utf8')) as { decisions: unknown[] }).decisions.length;
+      const finding = (await scanRepo()).findings[0]!;
+
+      const cases: Array<[unknown, number, RegExp]> = [
+        [{ rootDir: repo, findingId: finding.id }, 400, /reason/],
+        [{ rootDir: repo, findingId: finding.id, rationale: '   ' }, 400, /reason/],
+        [{ rootDir: repo, findingId: finding.id, rationale: 'x'.repeat(1001) }, 400, /longer/],
+        [{ rootDir: repo, findingId: finding.id, rationale: 'x', decisionType: 'nope' }, 400, /decision type/],
+        [{ rootDir: repo, findingId: finding.id, rationale: 'x', by: 'y'.repeat(101) }, 400, /name/],
+        [{ rootDir: repo, rationale: 'x' }, 400, /findingId/],
+        [{ rootDir: repo, findingId: 'no such finding', rationale: 'x' }, 404, /no finding/],
+        [{ rootDir: `${repo}-missing`, findingId: finding.id, rationale: 'x' }, 400, /not a directory/],
+        [{ findingId: finding.id, rationale: 'x' }, 400, /rootDir/],
+        ['not json', 400, /JSON/],
+        [[], 400, /JSON object/],
+      ];
+      for (const [body, status, message] of cases) {
+        const response = await post(body);
+        expect(response.status).toBe(status);
+        expect(response.body.error).toMatch(message);
+      }
+
+      expect((await fetch(`${decideStarted.url}/api/decide`)).status).toBe(405);
+      const foreign = await post(
+        { rootDir: repo, findingId: finding.id, rationale: 'x' },
+        { origin: 'http://evil.example' },
+      );
+      expect(foreign.status).toBe(403);
+
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as { decisions: unknown[] };
+      expect(stored.decisions.length).toBe(before);
+    });
+
+    it('says so when the code no longer has the finding', async () => {
+      const finding = (await scanRepo()).findings.find((item) => item.decisionId === undefined)!;
+      fs.rmSync(path.join(repo, finding.filePath));
+
+      const response = await post({ rootDir: repo, findingId: finding.id, rationale: 'x' });
+      expect(response.status).toBe(404);
+      expect(response.body.error).toContain('scan again');
+    });
+  });
+
   describe('GET /api/tree and GET /api/file', () => {
     let filesStarted: StartedConsole;
     let workspace: string;

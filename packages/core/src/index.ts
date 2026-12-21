@@ -14,6 +14,7 @@ export type { SummaryCacheHooks, SummaryStats } from './analysis/summary-engine'
 export { ANALYZER_VERSION, AstCache, buildFileCacheKeys, fingerprintConfig, resolveCacheDir } from './cache/ast-cache';
 
 export { applyDecisions, DecisionStore, defaultDecisionsPath, loadDecisions, parseDecisions } from './memory/decision-store';
+export { findFinding, parseExpiry } from './memory/decision-input';
 export type { ApplyDecisionsOptions, ApplyDecisionsResult, LoadedDecisions, NewDecision } from './memory/decision-store';
 
 export { SARIF_VERSION, toSarif, toSarifJson } from './reporters/sarif';

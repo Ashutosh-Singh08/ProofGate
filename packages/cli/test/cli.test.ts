@@ -199,7 +199,7 @@ describe('proofgate decide / decisions', () => {
 
     const bad = await cli(root, ['decide', id, '--rationale', 'x', '--expires', 'someday']);
     expect(bad.exitCode).toBe(2);
-    expect(bad.io.stderr).toContain('could not understand --expires');
+    expect(bad.io.stderr).toContain('could not understand the expiry "someday"');
   });
 
   it('lists and revokes decisions', async () => {

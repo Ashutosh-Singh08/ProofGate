@@ -349,6 +349,68 @@
       </div>
     </div>
 
+    <div class="modal" id="decide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="decide-title">
+      <div class="modal-card decide-card">
+        <header class="modal-head">
+          <h2 id="decide-title">Accept this finding, with a reason</h2>
+          <button type="button" class="ghost" id="decide-close" aria-label="Close the decision form">&times;</button>
+        </header>
+
+        <div class="decide-body">
+          <p class="decide-finding" id="decide-finding"></p>
+          <p class="muted">
+            This writes into the repository: the decision is added to <code id="decide-file"></code>, the
+            same file <code>proofgate decide</code> writes. The finding still appears in later scans, as
+            PASS, while the code stays structurally identical; change the structure and the decision
+            suspends itself and the finding resurfaces.
+          </p>
+
+          <label class="field">
+            <span>Decision</span>
+            <select id="decide-type">
+              <option value="accepted_risk">accepted risk</option>
+              <option value="false_positive">false positive</option>
+              <option value="suppress">suppress</option>
+              <option value="fixed">fixed</option>
+            </select>
+          </label>
+          <p class="muted">
+            The first three accept the finding. <em>fixed</em> claims a repair instead, so the finding
+            resurfaces while it is still produced.
+          </p>
+
+          <label class="field">
+            <span>Reason (required)</span>
+            <textarea id="decide-rationale" rows="3" maxlength="1000" placeholder="Why is this safe?"></textarea>
+          </label>
+
+          <div class="decide-row">
+            <label class="field narrow">
+              <span>Expires</span>
+              <input id="decide-expires" type="text" placeholder="never, in 90d or 2026-12-31" spellcheck="false" autocomplete="off" />
+            </label>
+            <label class="field narrow">
+              <span>Decided by</span>
+              <input id="decide-by" type="text" placeholder="your name" spellcheck="false" autocomplete="off" />
+            </label>
+          </div>
+
+          <label class="decide-confirm">
+            <input type="checkbox" id="decide-confirm" />
+            <span>I understand this writes into the repository I am scanning.</span>
+          </label>
+        </div>
+
+        <footer class="modal-foot">
+          <p class="files-status" id="decide-status"></p>
+          <div class="files-actions">
+            <button type="button" class="ghost" id="decide-cancel">Cancel</button>
+            <button type="button" id="decide-submit" disabled>Record decision</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
     <footer class="footer">
       <span class="muted">ProofGate console &middot; runs on this machine only</span>
     </footer>

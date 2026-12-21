@@ -5,6 +5,7 @@ import { locate, LocateError, type LocateRequest } from './locate';
 import { cloneRepository, CloneError, type GitRunner } from './clone';
 import { listFiles, readFileForView, FilesError } from './files';
 import { createHistoryStore, diffScans, HistoryError, type HistoryStore } from './history';
+import { recordDecision, DecideError } from './decide';
 import { createUploadStore, MAX_UPLOAD_FILE_BYTES, UploadError, type UploadStore } from './upload';
 import { ALL_RULES, analyze, toMarkdown, toSarifJson } from '@proofgate/core';
 import type { ScanMode } from '@proofgate/types';
@@ -409,6 +410,69 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
           sendJson(response, 200, result);
         } catch (error) {
           const status = error instanceof CloneError ? error.status : 500;
+          sendJson(response, status, { error: (error as Error).message });
+        }
+      })();
+      return;
+    }
+
+    if (route === '/api/decide') {
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: 'method not allowed' });
+        return;
+      }
+
+      // This is the one route that writes into the repository, so only the console's own page may ask.
+      if (!originAllowed(request)) {
+        sendJson(response, 403, { error: 'cross-origin decision requests are refused' });
+        return;
+      }
+
+      void (async (): Promise<void> => {
+        try {
+          const raw = await readBody(request);
+          let parsed: unknown;
+          try {
+            parsed = raw.length > 0 ? JSON.parse(raw) : {};
+          } catch {
+            sendJson(response, 400, { error: 'body must be JSON' });
+            return;
+          }
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            sendJson(response, 400, { error: 'body must be a JSON object' });
+            return;
+          }
+
+          const body = parsed as {
+            rootDir?: unknown;
+            findingId?: unknown;
+            rationale?: unknown;
+            decisionType?: unknown;
+            expires?: unknown;
+            by?: unknown;
+          };
+          const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+
+          const rootDir = text(body.rootDir);
+          if (!rootDir) {
+            sendJson(response, 400, { error: 'rootDir is required' });
+            return;
+          }
+
+          sendJson(
+            response,
+            200,
+            recordDecision({
+              rootDir,
+              findingId: text(body.findingId) ?? '',
+              rationale: text(body.rationale) ?? '',
+              decisionType: text(body.decisionType),
+              expires: text(body.expires),
+              by: text(body.by),
+            }),
+          );
+        } catch (error) {
+          const status = error instanceof DecideError ? error.status : 500;
           sendJson(response, status, { error: (error as Error).message });
         }
       })();

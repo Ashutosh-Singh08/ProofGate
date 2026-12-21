@@ -975,3 +975,40 @@ button.mini { height: 26px; padding: 0 10px; font-size: 12px; }
 .report-main { overflow: visible; padding: 16px 20px; border: 1px solid var(--border); border-radius: var(--radius); }
 
 .report-body .footer { max-width: 920px; margin: 16px auto 0; padding: 0; border: none; background: none; }
+
+/* --------------------------------------------------- accept with reason */
+
+.decide-card { width: min(680px, 100%); }
+
+.decide-body {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 14px 20px;
+  display: grid;
+  gap: 10px;
+}
+
+.decide-body p { margin: 0; font-size: 12px; }
+.decide-body code { font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+.decide-body select,
+.decide-body textarea,
+.decide-body input[type="text"] { width: 100%; }
+
+.decide-finding { font-size: 13px !important; font-weight: 600; }
+.decide-row { display: flex; flex-wrap: wrap; gap: 12px; }
+
+.decide-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--orange-border);
+  border-radius: 8px;
+  background: var(--orange-soft);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.decide-confirm input { margin: 0; accent-color: var(--accent-strong); }

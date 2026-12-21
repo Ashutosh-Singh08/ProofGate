@@ -1283,3 +1283,109 @@ describe('console client (shareable report)', () => {
     await until(() => harness.get('status').textContent.includes('report downloaded'));
   });
 });
+
+describe('console client (accept with reason)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+  let repo: string;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'proofgate-decide-client-'));
+    fs.cpSync(fixture, repo, { recursive: true });
+    started = await startConsole({ port: 0, defaultRoot: repo, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  function withClass(node: FakeNode, className: string): FakeNode[] {
+    const found: FakeNode[] = [];
+    for (const child of node.children) {
+      if (child.className.split(' ').includes(className)) found.push(child);
+      found.push(...withClass(child, className));
+    }
+    return found;
+  }
+
+  async function scan(): Promise<void> {
+    harness.get('status').textContent = '';
+    harness.get('scan-form').dispatch('submit');
+    await until(
+      () => harness.get('scan-button').disabled === false && harness.get('status').textContent.startsWith('scanned'),
+      60_000,
+    );
+  }
+
+  function decisionsFile(): string {
+    return path.join(repo, '.proofgate', 'decisions.json');
+  }
+
+  it('opens the form from the finding and holds the button until the write is confirmed', async () => {
+    await scan();
+
+    const buttons = withClass(harness.get('detail'), 'mini');
+    expect(buttons.map((button) => button.textContent)).toEqual(['Show in file', 'Accept with reason…']);
+
+    buttons[1]!.dispatch('click');
+    expect(harness.get('decide-modal').hidden).toBe(false);
+    expect(harness.get('decide-finding').textContent).toContain('src/');
+    expect(harness.get('decide-file').textContent).toBe(`${repo}/.proofgate/decisions.json`);
+    expect(harness.get('decide-submit').disabled).toBe(true);
+
+    harness.get('decide-confirm').checked = true;
+    harness.get('decide-confirm').dispatch('change');
+    expect(harness.get('decide-submit').disabled).toBe(false);
+  });
+
+  it('refuses to record a decision without a reason', async () => {
+    harness.get('decide-rationale').value = '   ';
+    harness.get('decide-submit').dispatch('click');
+    await until(() => harness.get('decide-status').textContent.length > 0);
+
+    expect(harness.get('decide-status').textContent).toBe('a reason is required');
+    expect(harness.get('decide-modal').hidden).toBe(false);
+    expect(fs.existsSync(decisionsFile())).toBe(false);
+  });
+
+  it('records the decision, scans again and shows the finding as PASS', async () => {
+    harness.get('decide-rationale').value = 'internal admin route, reachable only from the VPN';
+    harness.get('decide-by').value = 'sec-review';
+    harness.get('decide-submit').dispatch('click');
+
+    await until(() => harness.get('decide-modal').hidden === true, 60_000);
+    await until(
+      () => harness.get('scan-button').disabled === false && harness.get('status').textContent.startsWith('scanned'),
+      60_000,
+    );
+
+    const stored = JSON.parse(fs.readFileSync(decisionsFile(), 'utf8')) as {
+      decisions: Array<{ rationale: string; decidedBy: string; decisionType: string; status: string }>;
+    };
+    expect(stored.decisions.length).toBe(1);
+    expect(stored.decisions[0]!.rationale).toBe('internal admin route, reachable only from the VPN');
+    expect(stored.decisions[0]!.decidedBy).toBe('sec-review');
+    expect(stored.decisions[0]!.decisionType).toBe('accepted_risk');
+    expect(stored.decisions[0]!.status).toBe('active');
+
+    // The rescan is the same repository with the decision applied, so a finding became PASS.
+    const findings = harness.get('findings').find('li');
+    expect(findings.length).toBeGreaterThan(0);
+    // The accepted finding is still listed; it is its gate badge that changed.
+    const gateBadges = withClass(harness.get('findings'), 'badge').map((node) => node.textContent);
+    expect(gateBadges).toContain('PASS');
+    expect(gateBadges).toContain('BLOCK');
+  });
+
+  it('closes with Escape', async () => {
+    withClass(harness.get('detail'), 'mini')[1]!.dispatch('click');
+    expect(harness.get('decide-modal').hidden).toBe(false);
+
+    harness.document.dispatchDocument('keydown', { key: 'Escape' });
+    expect(harness.get('decide-modal').hidden).toBe(true);
+  });
+});
