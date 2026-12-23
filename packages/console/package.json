@@ -5,9 +5,6 @@
   "description": "ProofGate local console — a small web UI over the analysis engine.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "bin": {
-    "proofgate-console": "dist/bin.js"
-  },
   "files": ["dist", "public"],
   "scripts": {
     "build": "tsc -b tsconfig.json",

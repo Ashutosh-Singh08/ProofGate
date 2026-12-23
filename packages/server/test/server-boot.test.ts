@@ -166,7 +166,9 @@ describe.skipIf(!available)('proofgate-server boot (real Postgres and Redis)', (
         // The workers are not started: this suite must not consume from the
         // shared `pr-scan` queue of the Redis instance it borrows.
         RUN_WORKERS: 'false',
-        LOG_LEVEL: 'warn',
+        // `info`, not `warn`: the graceful-shutdown line this test looks for is
+        // an info log, so a quieter level would hide the very thing it checks.
+        LOG_LEVEL: 'info',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

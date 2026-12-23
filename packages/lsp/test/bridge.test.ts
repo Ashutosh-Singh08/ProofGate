@@ -138,7 +138,10 @@ describe('runVerification', () => {
 });
 
 describe('buildWorkspaceEdit', () => {
-  const root = 'C:/fixtures/repo';
+  // `buildWorkspaceEdit` resolves `rootDir` against the working directory and
+  // turns the result into a file URI, so the fixture root has to be absolute on
+  // every platform (a Windows drive letter is not absolute on Linux).
+  const root = path.join(path.parse(process.cwd()).root, 'fixtures', 'repo');
 
   it('refuses to apply a patch that does not match the buffer', () => {
     const scratch = repo();
