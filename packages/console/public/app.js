@@ -83,8 +83,42 @@
     { id: 'history', label: 'Scan history', element: 'view-history', needsResult: false, sidebarButton: 'history-button' },
   ];
 
+  /** Line drawings for the sidebar entries, 24×24, drawn in the current text colour. */
+  const ICON_STYLE = {
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': 1.8,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+  };
+
+  const VIEW_ICONS = {
+    findings: [{ tag: 'path', d: 'M4 6h16M4 12h16M4 18h10' }],
+    graph: [
+      { tag: 'circle', cx: 6, cy: 6, r: 2.4 },
+      { tag: 'circle', cx: 18, cy: 12, r: 2.4 },
+      { tag: 'circle', cx: 6, cy: 18, r: 2.4 },
+      { tag: 'path', d: 'M8.1 7.2l7.8 3.6M8.1 16.8l7.8-3.6' },
+    ],
+    files: [{ tag: 'path', d: 'M7 3h7l5 5v13H7zM14 3v5h5' }],
+    plain: [{ tag: 'path', d: 'M5 5h14v10H10l-5 4z' }],
+    share: [{ tag: 'path', d: 'M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h3' }],
+    history: [
+      { tag: 'circle', cx: 12, cy: 12, r: 8.5 },
+      { tag: 'path', d: 'M12 7.5V12l3 2' },
+    ],
+  };
+
   /** The nav item and tab built for each view that has them. */
   const viewControls = [];
+
+  function viewIcon(id) {
+    const parts = (VIEW_ICONS[id] ?? VIEW_ICONS.findings).map((part) => {
+      const { tag, ...attributes } = part;
+      return svg(tag, { ...ICON_STYLE, ...attributes });
+    });
+    return svg('svg', { class: 'ico', viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': 'true' }, parts);
+  }
 
   function renderViews() {
     const navList = document.getElementById('nav-items');
@@ -98,11 +132,13 @@
 
       const count = view.id === 'findings' ? el('span', { class: 'nav-count', id: 'nav-count', text: '0' }) : null;
       const nav = el('button', { class: 'nav-item', type: 'button', onClick: () => openView(view.id) }, [
-        el('span', { text: view.label }),
+        viewIcon(view.id),
+        el('span', { class: 'label', text: view.label }),
         count,
       ]);
       const tab = el('button', { class: 'tab', type: 'button', role: 'tab', onClick: () => openView(view.id) }, [
-        el('span', { text: view.label }),
+        viewIcon(view.id),
+        el('span', { class: 'label', text: view.label }),
       ]);
 
       navList.append(nav);
@@ -140,12 +176,29 @@
       control.nav.className = active ? 'nav-item active' : 'nav-item';
       control.tab.className = active ? 'tab active' : 'tab';
       control.tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (active) control.nav.setAttribute('aria-current', 'page');
+      else control.nav.removeAttribute('aria-current');
     }
     for (const item of VIEWS) {
       if (!item.sidebarButton) continue;
       const button = document.getElementById(item.sidebarButton);
-      if (button) button.className = item.id === view.id ? 'nav-item active' : 'nav-item';
+      if (!button) continue;
+      button.className = item.id === view.id ? 'nav-item active' : 'nav-item';
+      if (item.id === view.id) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
     }
+
+    // The three-step hint is only for someone who has not scanned anything yet.
+    const hint = document.getElementById('start-hint');
+    if (hint) hint.hidden = Boolean(state.result) || view.id !== 'findings';
+
+    // The scan-wide card and the export buttons belong to the findings view; every
+    // other view has its own header, so they fold away and the view gets the room.
+    const onFindings = view.id === 'findings' && Boolean(state.result);
+    const summary = document.getElementById('summary');
+    if (summary) summary.hidden = !onFindings;
+    const toolbar = document.getElementById('results-toolbar');
+    if (toolbar) toolbar.hidden = !onFindings;
 
     document.getElementById('page-title').textContent = view.label;
     document.getElementById('page-crumb').textContent = state.result
@@ -275,25 +328,38 @@
     container.hidden = false;
     clear(container);
 
+    // The verdict first, in plain words, then the four numbers that matter;
+    // the rest of the counters are one click away.
+    const verdict = plainVerdict(result);
+
     container.append(
       el('div', { class: `gate ${result.gateStatus}` }, [
         el('div', { class: 'gate-status', text: result.gateStatus }),
-        el('div', { class: 'gate-reason', text: result.gateReason }),
+        el('div', { class: 'gate-plain', text: verdict.headline }),
+        el('div', { class: 'gate-detail', text: verdict.detail }),
       ]),
-      card('Findings', String(result.findings.length)),
-      card('Blocking', String(result.counts.block)),
-      card('Warnings', String(result.counts.warn)),
-      card('Duration', `${result.durationMs} ms`),
-      card('Files read', `${result.filesRead} / ${result.filesTotal}`),
-      card('Routes scanned', String(result.routesScanned ?? 0)),
-      card('Context cap', `${result.contextTrace.length} files`),
-      card('Summary cache', `${result.cacheHits ?? 0} hit / ${result.cacheMisses ?? 0} miss`),
-      card(
-        'Decisions',
-        result.decisionSummary
-          ? `${result.decisionSummary.suppressed} suppressed · ${result.decisionSummary.drifted} drifted`
-          : '—',
-      ),
+      el('div', { class: 'kpis' }, [
+        card('Findings', String(result.findings.length)),
+        card('Blocking', String(result.counts.block)),
+        card('Warnings', String(result.counts.warn)),
+        card('Duration', `${result.durationMs} ms`),
+      ]),
+      el('details', { class: 'stats-more' }, [
+        el('summary', { text: 'More about this scan' }),
+        el('div', { class: 'cards' }, [
+          card('Gate reason', result.gateReason),
+          card('Files read', `${result.filesRead} / ${result.filesTotal}`),
+          card('Routes scanned', String(result.routesScanned ?? 0)),
+          card('Context cap', `${result.contextTrace.length} files`),
+          card('Summary cache', `${result.cacheHits ?? 0} hit / ${result.cacheMisses ?? 0} miss`),
+          card(
+            'Decisions',
+            result.decisionSummary
+              ? `${result.decisionSummary.suppressed} suppressed · ${result.decisionSummary.drifted} drifted`
+              : '—',
+          ),
+        ]),
+      ]),
     );
   }
 
@@ -304,34 +370,72 @@
     ]);
   }
 
+  const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
+  const GATE_ACTIONS = ['BLOCK', 'WARN', 'PASS'];
+
+  function filtersAreSet() {
+    return (
+      state.filters.severity !== 'ALL' ||
+      state.filters.gate !== 'ALL' ||
+      state.filters.search !== '' ||
+      state.filters.rules.size > 0
+    );
+  }
+
+  function clearFilters() {
+    state.filters.severity = 'ALL';
+    state.filters.gate = 'ALL';
+    state.filters.search = '';
+    state.filters.rules.clear();
+    renderFilters();
+    renderFindings();
+  }
+
+  /** One countable filter: the label, how many findings carry it, pressed when it is the filter. */
+  function filterChip(kind, label, count, active, onClick) {
+    return el(
+      'button',
+      {
+        class: `filter-chip ${kind}${active ? ' active' : ''}`,
+        type: 'button',
+        'aria-pressed': active ? 'true' : 'false',
+        onClick,
+      },
+      [el('span', { class: 'chip-label', text: label }), el('span', { class: 'chip-count', text: String(count) })],
+    );
+  }
+
   function renderFilters() {
     const container = document.getElementById('filters');
     clear(container);
     const rules = state.meta?.rules ?? [];
+    const all = state.result?.findings ?? [];
 
-    const severitySelect = el('select', { id: 'filter-severity' }, [
-      el('option', { value: 'ALL', text: 'all severities' }),
-      ...['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].map((severity) =>
-        el('option', { value: severity, text: severity }),
-      ),
-    ]);
-    severitySelect.value = state.filters.severity;
-    severitySelect.addEventListener('change', () => {
-      state.filters.severity = severitySelect.value;
-      renderFindings();
+    const chipRow = (label, options, current, key, field) => {
+      const chips = el('div', { class: 'filter-chips', role: 'group', 'aria-label': label });
+      const choose = (value) => () => {
+        state.filters[key] = value;
+        renderFilters();
+        renderFindings();
+      };
+      chips.append(filterChip('ALL', 'All', all.length, current === 'ALL', choose('ALL')));
+      for (const option of options) {
+        const count = all.filter((finding) => finding[field] === option).length;
+        if (count === 0) continue;
+        chips.append(
+          filterChip(option, option, count, current === option, choose(current === option ? 'ALL' : option)),
+        );
+      }
+      return el('div', { class: 'filter-row' }, [el('span', { class: 'filter-label', text: label }), chips]);
+    };
+
+    const search = el('input', {
+      type: 'text',
+      id: 'filter-search',
+      placeholder: 'Search path, title, CWE…',
+      spellcheck: 'false',
+      'aria-label': 'Search the findings',
     });
-
-    const gateSelect = el('select', { id: 'filter-gate' }, [
-      el('option', { value: 'ALL', text: 'all gate actions' }),
-      ...['BLOCK', 'WARN', 'PASS'].map((action) => el('option', { value: action, text: action })),
-    ]);
-    gateSelect.value = state.filters.gate;
-    gateSelect.addEventListener('change', () => {
-      state.filters.gate = gateSelect.value;
-      renderFindings();
-    });
-
-    const search = el('input', { type: 'text', id: 'filter-search', placeholder: 'path, title, cwe…', spellcheck: 'false' });
     search.value = state.filters.search;
     search.addEventListener('input', () => {
       state.filters.search = search.value.trim().toLowerCase();
@@ -358,12 +462,16 @@
     }
 
     container.append(
-      el('div', { class: 'row' }, [
-        el('div', {}, [el('label', { for: 'filter-severity', text: 'Severity' }), severitySelect]),
-        el('div', {}, [el('label', { for: 'filter-gate', text: 'Gate action' }), gateSelect]),
+      el('div', { class: 'filters-head' }, [
+        el('span', { class: 'filter-label', text: 'Filter' }),
+        filtersAreSet()
+          ? el('button', { class: 'link', type: 'button', text: 'Clear filters', onClick: clearFilters })
+          : null,
       ]),
-      el('div', {}, [el('label', { for: 'filter-search', text: 'Search' }), search]),
-      el('div', {}, [el('label', { text: 'Rules' }), toggles]),
+      chipRow('Severity', SEVERITIES, state.filters.severity, 'severity', 'severity'),
+      chipRow('Gate', GATE_ACTIONS, state.filters.gate, 'gate', 'gateAction'),
+      el('div', { class: 'filter-row' }, [el('span', { class: 'filter-label', text: 'Search' }), search]),
+      el('details', { class: 'rules-more' }, [el('summary', { text: `Rules (${rules.length})` }), toggles]),
     );
   }
 
@@ -398,19 +506,45 @@
     clear(list);
 
     const findings = visibleFindings();
-    count.textContent = `${findings.length} finding${findings.length === 1 ? '' : 's'}`;
+    const total = state.result?.findings.length ?? 0;
+    count.textContent =
+      findings.length === total
+        ? `${total} finding${total === 1 ? '' : 's'}`
+        : `${findings.length} of ${total} findings`;
 
     if (findings.length === 0) {
-      list.append(el('li', { class: 'finding' }, [el('div', { class: 'muted', text: 'No findings match the filters.' })]));
+      list.append(
+        el('li', { class: 'finding empty-row' }, [
+          el('div', { class: 'muted', text: 'No findings match the filters.' }),
+          el('button', { class: 'link', type: 'button', text: 'Clear filters', onClick: clearFilters }),
+        ]),
+      );
       return;
     }
 
+    // A selected finding the filters hide means the first visible one is shown instead.
+    let selectionMoved = false;
+    if (!findings.some((finding) => finding.id === state.selectedId)) {
+      state.selectedId = findings[0].id;
+      state.selectedStep = null;
+      selectionMoved = true;
+    }
+
     for (const finding of findings) {
+      const selected = finding.id === state.selectedId;
       const item = el(
         'li',
         {
-          class: finding.id === state.selectedId ? 'finding selected' : 'finding',
+          class: selected ? 'finding selected' : 'finding',
+          role: 'option',
+          tabindex: selected ? '0' : '-1',
+          'aria-selected': selected ? 'true' : 'false',
           onClick: () => {
+            selectFinding(finding.id);
+          },
+          onKeydown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            if (typeof event.preventDefault === 'function') event.preventDefault();
             selectFinding(finding.id);
           },
         },
@@ -419,19 +553,15 @@
           el('div', { class: 'meta' }, [
             badge(finding.severity, finding.severity),
             badge(finding.gateAction, finding.gateAction),
-            el('span', { text: finding.cwe }),
-            el('span', { text: `${finding.filePath}:${finding.startLine}` }),
+            el('span', { class: 'cwe', text: finding.cwe }),
+            el('span', { class: 'where', text: `${finding.filePath}:${finding.startLine}` }),
           ]),
         ],
       );
       list.append(item);
     }
 
-    if (!findings.some((finding) => finding.id === state.selectedId)) {
-      state.selectedId = findings[0].id;
-      state.selectedStep = null;
-      renderDetail();
-    }
+    if (selectionMoved) renderDetail();
   }
 
   function renderDetail() {
@@ -469,21 +599,31 @@
       ]),
     );
 
+    // What it is, why it matters and how to fix it, before anything technical.
+    const plain = plainFor(finding);
     container.append(
-      section('Finding', el('dl', { class: 'kv' }, [
-        kvRow('rule', finding.ruleId),
-        kvRow('cwe', finding.cwe),
-        kvRow('cvss', `${finding.cvssScore} — ${finding.cvssVector}`),
-        kvRow('status', finding.status),
-        kvRow('symbol', finding.symbolName),
-        kvRow('ast hash', finding.astHash),
-        kvRow('route id', finding.routeId ?? '—'),
-        kvRow('sink', finding.sinkType ?? '—'),
-        kvRow('decision', finding.decisionId ?? '—'),
-      ])),
+      el('div', { class: 'lead' }, [
+        el('p', { class: 'lead-what', text: plain.what }),
+        el('p', { class: 'lead-risk' }, [el('strong', { text: 'Why it matters. ' }), plain.risk]),
+        el('p', { class: 'lead-fix' }, [el('strong', { text: 'How to fix. ' }), finding.remediation]),
+      ]),
     );
 
-    container.append(section('Attack path', renderAttackPath(finding)));
+    container.append(
+      section(
+        'Attack path',
+        el('div', {}, [
+          renderAttackPath(finding),
+          el('p', {
+            class: 'hint',
+            text:
+              finding.attackPath.length === 0
+                ? 'This finding has no attack path: nothing reaches it from outside the code.'
+                : 'Select a step to read exactly what happens there.',
+          }),
+        ]),
+      ),
+    );
 
     if (state.selectedStep !== null) {
       const step = finding.attackPath[state.selectedStep];
@@ -509,9 +649,28 @@
       ),
     );
 
-    container.append(section('Remediation', el('div', { class: 'remediation', text: finding.remediation })));
+    container.append(
+      section('Finding', el('dl', { class: 'kv' }, [
+        kvRow('rule', finding.ruleId),
+        kvRow('cwe', finding.cwe),
+        kvRow('cvss', `${finding.cvssScore} — ${finding.cvssVector}`),
+        kvRow('status', finding.status),
+        kvRow('symbol', finding.symbolName),
+        kvRow('ast hash', finding.astHash),
+        kvRow('route id', finding.routeId ?? '—'),
+        kvRow('sink', finding.sinkType ?? '—'),
+        kvRow('decision', finding.decisionId ?? '—'),
+      ])),
+    );
 
-    container.append(section('Context budget (why each file was analysed)', renderTrace(state.result.contextTrace)));
+    container.append(
+      el('details', { class: 'detail-more' }, [
+        el('summary', {
+          text: `Why these files were analysed (${state.result.contextTrace.length} in the context budget)`,
+        }),
+        renderTrace(state.result.contextTrace),
+      ]),
+    );
 
     if (state.result.warnings.length > 0) {
       container.append(
@@ -2482,6 +2641,7 @@
 
     button.disabled = true;
     setStatus(`scanning ${payload.rootDir} (${payload.mode})…`, false);
+    document.getElementById('status').className = 'status busy';
 
     try {
       const body = await runScan(payload);
@@ -2530,6 +2690,18 @@
     document.getElementById('graph-back').addEventListener('click', backToFindings);
     document.getElementById('graph-finding').addEventListener('change', (event) => {
       if (event.target.value) selectFinding(event.target.value);
+    });
+    document.getElementById('findings').addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      const findings = visibleFindings();
+      if (findings.length === 0) return;
+      const index = findings.findIndex((finding) => finding.id === state.selectedId);
+      const next = event.key === 'ArrowDown' ? Math.min(findings.length - 1, index + 1) : Math.max(0, index - 1);
+      if (next === index || next < 0) return;
+      selectFinding(findings[next].id);
+      const row = document.getElementById('findings').children[next];
+      if (row && typeof row.focus === 'function') row.focus();
     });
     document.getElementById('decide-close').addEventListener('click', closeDecideModal);
     document.getElementById('decide-cancel').addEventListener('click', closeDecideModal);

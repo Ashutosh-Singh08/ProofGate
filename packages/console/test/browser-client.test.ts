@@ -83,6 +83,11 @@ class FakeNode {
     return this.attributes.get(name) ?? null;
   }
 
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+    if (name === 'id') this.id = '';
+  }
+
   addEventListener(type: string, handler: (event: unknown) => void): void {
     const list = this.listeners.get(type) ?? [];
     list.push(handler);
@@ -234,7 +239,9 @@ function mount(baseUrl: string): Harness {
 
 /** The tab of a view, by its label: the tab row is the way into every view. */
 function viewTab(harness: Harness, label: string): FakeNode {
-  const node = harness.get('view-tabs').children.find((child) => child.children[0]?.textContent === label);
+  const node = harness
+    .get('view-tabs')
+    .children.find((child) => child.children.some((part) => part.className === 'label' && part.textContent === label));
   if (!node) throw new Error(`no tab called ${label}`);
   return node;
 }
@@ -1429,9 +1436,7 @@ describe('console client (shell, views and attack graph)', () => {
 
   /** The tab of a view, by its label. */
   function tab(label: string): FakeNode {
-    const node = harness.get('view-tabs').children.find((child) => child.children[0]?.textContent === label);
-    if (!node) throw new Error(`no tab called ${label}`);
-    return node;
+    return viewTab(harness, label);
   }
 
   it('lists the views in the sidebar and the tab row, out of reach until a scan', () => {
@@ -1557,5 +1562,152 @@ describe('console client (shell, views and attack graph)', () => {
     // The code box names the finding that is now drawn.
     expect(harness.get('graph-info').find('pre')[0]!.textContent).toContain(value);
     expect(harness.get('graph-canvas').find('g').length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('console client (reading a scan)', () => {
+  let started: StartedConsole;
+  let harness: Harness;
+
+  beforeAll(async () => {
+    const fixture = path.resolve(__dirname, '..', '..', '..', 'benchmarks', 'fixtures', 'express-vuln');
+    started = await startConsole({ port: 0, defaultRoot: fixture, fixtures: [] });
+    harness = mount(started.url);
+    await until(() => harness.get('root-dir').value.length > 0);
+  });
+
+  afterAll(async () => {
+    await started.close();
+  });
+
+  function withClass(node: FakeNode, className: string): FakeNode[] {
+    const found: FakeNode[] = [];
+    for (const child of node.children) {
+      if (child.className.split(/\s+/).includes(className)) found.push(child);
+      found.push(...withClass(child, className));
+    }
+    return found;
+  }
+
+  function chip(label: string): FakeNode {
+    const node = withClass(harness.get('filters'), 'filter-chip').find((item) =>
+      item.children.some((part) => part.className === 'chip-label' && part.textContent === label),
+    );
+    if (!node) throw new Error(`no filter chip called ${label}`);
+    return node;
+  }
+
+  function rows(): FakeNode[] {
+    return harness.get('findings').children;
+  }
+
+  it('explains the three steps before the first scan and drops the hint afterwards', async () => {
+    expect(harness.get('start-hint').hidden).toBe(false);
+
+    harness.get('status').textContent = '';
+    harness.get('scan-form').dispatch('submit');
+    await until(
+      () => harness.get('scan-button').disabled === false && harness.get('status').textContent.startsWith('scanned'),
+      60_000,
+    );
+
+    expect(harness.get('start-hint').hidden).toBe(true);
+    // The controls fold away so the results start right under the top bar.
+    expect(harness.get('scan-controls').hidden).toBe(true);
+    expect(harness.get('scan-toggle').textContent).toBe('Change repository');
+  });
+
+  it('puts the verdict and the four key numbers first and the other counters behind a disclosure', () => {
+    const summary = harness.get('summary');
+    expect(withClass(summary, 'gate-plain')[0]!.textContent).toBe('Do not ship this yet');
+    expect(withClass(summary, 'kpis')[0]!.children.length).toBe(4);
+    expect(summary.find('details').length).toBe(1);
+    expect(summary.find('summary')[0]!.textContent).toBe('More about this scan');
+    // Files read, routes, context cap, cache and decisions are still there, just folded away.
+    expect(withClass(summary, 'cards')[0]!.children.length).toBe(6);
+  });
+
+  it('says what the finding is, why it matters and how to fix it before the technical fields', () => {
+    const lead = withClass(harness.get('detail'), 'lead')[0]!;
+    expect(lead.children.length).toBe(3);
+    expect(withClass(lead, 'lead-what')[0]!.textContent.length).toBeGreaterThan(10);
+    expect(withClass(lead, 'lead-risk')[0]!.children[0]!.textContent).toBe('Why it matters. ');
+    expect(withClass(lead, 'lead-fix')[0]!.children[0]!.textContent).toBe('How to fix. ');
+  });
+
+  it('filters with counted chips and says how many of the findings are shown', () => {
+    expect(chip('All').getAttribute('aria-pressed')).toBe('true');
+    expect(chip('CRITICAL').children[1]!.textContent).toBe('11');
+    const all = rows().length;
+    expect(all).toBe(21);
+
+    chip('HIGH').dispatch('click');
+    const highs = rows().length;
+    expect(highs).toBeGreaterThan(0);
+    expect(highs).toBeLessThan(all);
+    expect(harness.get('findings-count').textContent).toBe(`${highs} of ${all} findings`);
+    expect(chip('HIGH').getAttribute('aria-pressed')).toBe('true');
+
+    // Pressing the same chip again lets go of the filter.
+    chip('HIGH').dispatch('click');
+    expect(rows().length).toBe(all);
+    expect(chip('All').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('offers to clear the filters once something is filtered', () => {
+    chip('CRITICAL').dispatch('click');
+    expect(rows().length).toBe(11);
+
+    const clear = harness.get('filters').find('button').find((node) => node.className === 'link')!;
+    clear.dispatch('click');
+
+    expect(rows().length).toBe(21);
+    expect(harness.get('filters').find('button').some((node) => node.className === 'link')).toBe(false);
+  });
+
+  it('selects a finding with Enter and moves through the list with the arrow keys', () => {
+    const first = rows()[0]!;
+    expect(first.getAttribute('aria-selected')).toBe('true');
+    expect(first.getAttribute('tabindex')).toBe('0');
+
+    rows()[2]!.dispatch('keydown', { key: 'Enter' });
+    expect(rows()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(rows()[2]!.getAttribute('tabindex')).toBe('0');
+
+    harness.get('findings').dispatch('keydown', { key: 'ArrowDown' });
+    expect(rows()[3]!.getAttribute('aria-selected')).toBe('true');
+    expect(rows()[3]!.focused).toBe(true);
+
+    harness.get('findings').dispatch('keydown', { key: 'ArrowUp' });
+    expect(rows()[2]!.getAttribute('aria-selected')).toBe('true');
+
+    // The list stops at its ends instead of wrapping.
+    harness.get('findings').dispatch('keydown', { key: 'ArrowUp' });
+    harness.get('findings').dispatch('keydown', { key: 'ArrowUp' });
+    expect(rows()[0]!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('folds the summary card and the export buttons away in the other views', () => {
+    expect(harness.get('summary').hidden).toBe(false);
+    expect(harness.get('results-toolbar').hidden).toBe(false);
+
+    viewTab(harness, 'Plain language').dispatch('click');
+    expect(harness.get('summary').hidden).toBe(true);
+    expect(harness.get('results-toolbar').hidden).toBe(true);
+    expect(harness.get('view-plain').hidden).toBe(false);
+
+    viewTab(harness, 'Findings').dispatch('click');
+    expect(harness.get('summary').hidden).toBe(false);
+    expect(harness.get('results-toolbar').hidden).toBe(false);
+  });
+
+  it('marks the open view in the sidebar and in the tab row', () => {
+    const nav = harness.get('nav-items').children[0]!;
+    expect(nav.getAttribute('aria-current')).toBe('page');
+    expect(harness.get('view-tabs').children[0]!.getAttribute('aria-selected')).toBe('true');
+
+    viewTab(harness, 'Files').dispatch('click');
+    expect(harness.get('nav-items').children[0]!.getAttribute('aria-current')).toBe(null);
+    expect(harness.get('nav-items').children[2]!.getAttribute('aria-current')).toBe('page');
   });
 });

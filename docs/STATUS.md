@@ -313,6 +313,18 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   status line, the header card, and the tab row with the export buttons at its right end. One view is
   on screen at a time; every view has a `Back to findings` button and Escape does the same. On a
   narrow window the sidebar becomes a row of view chips above the page.
+- **Reading a scan:** the header card leads with the gate word and a plain sentence ("Do not ship this
+  yet"), then four counters (findings, blocking, warnings, duration); the rest — gate reason, files
+  read, routes, context cap, summary cache, decisions — sits behind `More about this scan`. The
+  findings list is filtered with counted chips (severity and gate, pressed when they are the filter),
+  a search box and ten rule switches behind `Rules (10)`; a `Clear filters` link appears as soon as
+  something is filtered and the header says "4 of 21 findings". Rows are a listbox: Enter or Space
+  selects, the arrow keys move, and the selected row is focused. The detail panel opens with what the
+  finding is, why it matters and how to fix it (fixed wording, the same text the plain-language view
+  uses), then the attack path, the evidence and the technical fields, with the context budget behind
+  a disclosure. Before the first scan a three-step hint says what to do; after it, the summary card
+  and the export buttons fold away in every view except Findings, so each view starts right under the
+  tab row.
 - **Plain-language summary:** `Plain language` (a tab and a sidebar entry, out of reach until a
   scan has finished) opens a view that restates the same findings in everyday words: a verdict
   headline ("Do not ship this yet" / "Safe to ship, but it needs attention" / "No blocking problems
@@ -432,7 +444,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
   start-up.
-- **149 tests:** 53 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+- **157 tests:** 53 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
   Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
   not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
   wrong method — `POST /api/clone` — success, refusals before git runs, foreign origin, wrong method —
@@ -449,7 +461,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   failure, the size cap, the stale sweep), 9 for the file listing and reader (skip lists, the file
   cap, binary detection, the size cap, path escapes), 9 for the history store and the diff (save, list,
   read back, filter by repository, remove and clear, refused ids, unreadable files, the 50-scan cap;
-  new, fixed, changed and unchanged findings), plus 56 client tests that run
+  new, fixed, changed and unchanged findings), plus 63 client tests that run
   the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
   open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
   the field, two copies refused, nothing found, folder of a picked file, dismissed picker; upload:
@@ -472,7 +484,12 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   finding as PASS, and Escape; and the shell: the five views in the sidebar and in the tab row, out of
   reach until a scan, the finding count in the sidebar, one view at a time with its name in the
   breadcrumb, the attack graph with its nodes, edges and code box, a clicked node reading its step,
-  the graph switched to another finding, and going back with the button and with Escape). Downloads are captured by the stub and read back as text. `hidden` and `disabled` from the
+  the graph switched to another finding, and going back with the button and with Escape; and reading
+  a scan: the three-step hint before and after a scan, the verdict headline with four counters and
+  six behind a disclosure, the lead of the detail panel, the counted chips (their counts, pressing
+  one, "4 of 21 findings"), clearing the filters, Enter and arrow-key selection with the listbox
+  roles and the roving tabindex, the sidebar `aria-current`, and the summary and the export row
+  folding away in another view). Downloads are captured by the stub and read back as text. `hidden` and `disabled` from the
   markup, as a browser would.
 
 ```bash
@@ -491,8 +508,9 @@ summary cache), and accept-with-reason writes a decision there after the confirm
 not offered from the console. The UI was verified through the
 endpoints, the vm-based client tests and headless Chrome screenshots at 1440 px and 900 px wide of
 the dark shell (start page, a real scan of `benchmarks/fixtures/express-vuln` with 21 findings and
-`BLOCK`, the findings view, the attack graph with a clicked sink node, the files view with a marked
-line, the plain-language view, the history view, the CI snippet view and the narrow layout).
+`BLOCK`, the findings view, the list filtered with the CRITICAL chip — "11 of 21 findings" —, the
+attack graph with a clicked sink node, the files view with a marked line, the plain-language view,
+the history view, the CI snippet view and the narrow layout).
 Accept with reason was exercised in headless Chrome on a temporary copy of `express-vuln` twice: the
 requests were `scan → decide → scan`, the second scan answered `suppressed: 1`, and the accepted
 finding was listed with a `PASS` gate badge while all 21 findings stayed on screen.
@@ -820,7 +838,7 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
 | web | `pnpm --filter @proofgate/web run test` | 90 |
-| console | `pnpm --filter @proofgate/console run test` | 149 |
+| console | `pnpm --filter @proofgate/console run test` | 157 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built

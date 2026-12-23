@@ -31,7 +31,18 @@
               id="history-button"
               title="Scans saved from earlier runs, and what changed between them"
             >
-              Scan history
+              <svg class="ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                <path
+                  d="M12 7.5V12l3 2"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span class="label">Scan history</span>
             </button>
           </div>
         </div>
@@ -59,8 +70,7 @@
             >
               Hide scan controls
             </button>
-            <span class="topbar-note">Deterministic security gate &middot; exploit-verified findings</span>
-            <span class="avatar" aria-hidden="true">PG</span>
+            <span class="avatar" aria-hidden="true" title="ProofGate console">PG</span>
           </div>
         </header>
 
@@ -184,7 +194,7 @@
               autocomplete="off"
             />
           </div>
-          <button type="submit" id="clone-button">Clone &amp; scan</button>
+          <button type="submit" class="ghost" id="clone-button">Clone &amp; scan</button>
         </form>
 
         <section class="quick-picks" id="quick-picks" hidden>
@@ -194,7 +204,28 @@
         </div>
         </div>
 
-        <section class="status" id="status" hidden></section>
+        <section class="status" id="status" role="status" aria-live="polite" hidden></section>
+
+        <section class="start-hint" id="start-hint">
+          <h2>Scan a folder to see what would block a release</h2>
+          <ol>
+            <li>
+              Point <strong>Repository</strong> at a folder on this machine — pick it with the folder
+              picker, or paste a public link to clone it.
+            </li>
+            <li>
+              Press <strong>Scan</strong>. The engine reads the code and follows the data, so every
+              finding names a file, a line and the path an attacker could take.
+            </li>
+            <li>
+              Work through the findings: each one says what happens, why it matters and how to fix
+              it. A finding can be accepted with a reason — that writes a decision file, and asks first.
+            </li>
+          </ol>
+          <p class="muted">
+            Nothing about the scan leaves this machine. Scanning reads the folder; it writes nothing into it.
+          </p>
+        </section>
 
         <section class="summary" id="summary" hidden></section>
 
@@ -228,7 +259,7 @@
             <div class="findings-header">
               <span id="findings-count">0 findings</span>
             </div>
-            <ul class="findings" id="findings"></ul>
+            <ul class="findings" id="findings" role="listbox" aria-label="Findings"></ul>
           </aside>
 
           <section class="detail" id="detail">
