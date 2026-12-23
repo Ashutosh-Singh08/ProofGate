@@ -828,6 +828,9 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 
 ## Test totals
 
+`pnpm test` builds and then runs these one package at a time (`--workspace-concurrency=1`): running
+them in parallel made Vitest workers die on Windows, and a failure now names its package.
+
 | Suite | Command | Tests |
 | --- | --- | --- |
 | core | `pnpm --filter @proofgate/core run test` | 111 |

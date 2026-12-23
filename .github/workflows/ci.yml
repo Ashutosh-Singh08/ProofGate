@@ -62,7 +62,13 @@ jobs:
         run: pnpm typecheck
 
       - name: Unit tests
-        run: pnpm test
+        run: pnpm test 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+
+      # The failing step already failed the job; this only surfaces the reason
+      # on the run page instead of burying it in the raw log.
+      - name: Report unit-test failures
+        if: failure()
+        run: node scripts/ci/report-failures.mjs "$RUNNER_TEMP/unit-tests.log"
 
       - name: Resilience tests
         run: pnpm test:resilience
