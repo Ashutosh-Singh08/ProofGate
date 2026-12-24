@@ -182,4 +182,88 @@ describe('auth routes', () => {
     expect(cookie).toContain('pg_session=');
     expect(cookie).toContain('Max-Age=0');
   });
+
+  it('records the repositories the signed-in user may access', async () => {
+    const oauth = fakeFetch((url) => {
+      if (url.endsWith('/login/oauth/access_token')) return { body: { access_token: 'gho_token' } };
+      if (url.endsWith('/user')) return { body: { id: 4242, login: 'octocat', avatar_url: null } };
+      return { status: 404, body: {} };
+    });
+    const github = fakeFetch((url) => {
+      if (url.includes('/user/installations?')) return { body: { total_count: 1, installations: [{ id: 99 }] } };
+      if (url.includes('/user/installations/99/repositories')) {
+        return {
+          body: {
+            total_count: 1,
+            repositories: [
+              { id: 1, full_name: 'acme/api', default_branch: 'main', private: false, permissions: { admin: true } },
+            ],
+          },
+        };
+      }
+      return { status: 404, body: {} };
+    });
+
+    ctx = await createTestServer({
+      env: { GITHUB_CLIENT_ID: 'client-123', GITHUB_CLIENT_SECRET: 'secret-123' },
+      oauthFetch: oauth.impl,
+      githubFetch: github.impl,
+    });
+
+    const login = await ctx.app.inject({ method: 'GET', url: '/api/auth/github/login' });
+    const state = setCookieValue(login.headers['set-cookie'], 'pg_oauth_state')!;
+    const callback = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/auth/github/callback?code=the-code&state=${encodeURIComponent(state)}`,
+      headers: { cookie: `pg_oauth_state=${encodeURIComponent(state)}` },
+    });
+    expect(callback.statusCode).toBe(302);
+
+    const session = setCookieValue(callback.headers['set-cookie'], 'pg_session')!;
+    const repos = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/repos?limit=20',
+      headers: { cookie: `pg_session=${encodeURIComponent(session)}` },
+    });
+
+    expect(repos.statusCode).toBe(200);
+    expect(repos.json().items).toEqual([
+      expect.objectContaining({ fullName: 'acme/api', role: 'admin', lastScanAt: null, lastGateStatus: null }),
+    ]);
+  });
+
+  it('signs in even when the repository sync fails', async () => {
+    const oauth = fakeFetch((url) => {
+      if (url.endsWith('/login/oauth/access_token')) return { body: { access_token: 'gho_token' } };
+      if (url.endsWith('/user')) return { body: { id: 4242, login: 'octocat', avatar_url: null } };
+      return { status: 404, body: {} };
+    });
+    const github = fakeFetch(() => ({ status: 500, body: { message: 'boom' } }));
+
+    ctx = await createTestServer({
+      env: { GITHUB_CLIENT_ID: 'client-123', GITHUB_CLIENT_SECRET: 'secret-123' },
+      oauthFetch: oauth.impl,
+      githubFetch: github.impl,
+    });
+
+    const login = await ctx.app.inject({ method: 'GET', url: '/api/auth/github/login' });
+    const state = setCookieValue(login.headers['set-cookie'], 'pg_oauth_state')!;
+    const callback = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/auth/github/callback?code=the-code&state=${encodeURIComponent(state)}`,
+      headers: { cookie: `pg_oauth_state=${encodeURIComponent(state)}` },
+    });
+
+    expect(callback.statusCode).toBe(302);
+    expect(callback.headers.location).toBe('/dashboard');
+    const session = setCookieValue(callback.headers['set-cookie'], 'pg_session');
+    expect(session).toBeTruthy();
+
+    const me = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { cookie: `pg_session=${encodeURIComponent(session!)}` },
+    });
+    expect(me.statusCode).toBe(200);
+  });
 });

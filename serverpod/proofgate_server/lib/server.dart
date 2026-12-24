@@ -11,9 +11,12 @@ import 'src/web/site_route.dart';
 /// Serverpod Cloud runs Dart, and the ProofGate engine is TypeScript, so this
 /// server is the public front door rather than the gate itself:
 ///
-///   - it serves the dashboard (`assets/web`, a static export in demo mode);
+///   - it serves the dashboard as a static export, in one of two flavours:
+///     `assets/web-live` (the pages read the real API in the browser) when
+///     `PROOFGATE_API_URL` is set, otherwise `assets/web` (committed sample
+///     data, no API);
 ///   - it answers the site's same-origin proxy from recorded demo answers
-///     (`assets/demo-api`);
+///     (`assets/demo-api`) when there is no upstream;
 ///   - with `PROOFGATE_API_URL` set it forwards `/api/**` to the real
 ///     ProofGate API instead.
 ///
@@ -22,17 +25,29 @@ import 'src/web/site_route.dart';
 void run(List<String> args) async {
   final pod = Serverpod(args);
 
-  final siteRoot = Directory('assets/web');
-  final snapshots = DemoSnapshots.load(Directory('assets/demo-api'));
   final upstream = Platform.environment['PROOFGATE_API_URL'];
   final gateway = upstream != null && upstream.isNotEmpty;
+
+  final liveRoot = Directory('assets/web-live');
+  final demoRoot = Directory('assets/web');
+  // The live export only makes sense with an API behind it; without one the
+  // site would show an unreachable API instead of the sample data.
+  final siteRoot = gateway && liveRoot.existsSync() ? liveRoot : demoRoot;
+  final siteName = identical(siteRoot, liveRoot) ? 'live' : 'demo';
+
+  final snapshots = DemoSnapshots.load(Directory('assets/demo-api'));
   final siteFiles = siteRoot.existsSync()
       ? siteRoot.listSync(recursive: true).whereType<File>().length
       : 0;
 
   pod.webServer.addRoute(ApiRoute(snapshots: snapshots, upstreamBaseUrl: upstream), '/api/**');
   pod.webServer.addRoute(
-    HealthRoute(mode: gateway ? 'gateway' : 'demo', snapshotCount: snapshots.length, siteFiles: siteFiles),
+    HealthRoute(
+      mode: gateway ? 'gateway' : 'demo',
+      site: siteName,
+      snapshotCount: snapshots.length,
+      siteFiles: siteFiles,
+    ),
     '/healthz',
   );
   // A tail wildcard: every path that is not `/api/**` or `/healthz`. Those two
@@ -40,7 +55,7 @@ void run(List<String> args) async {
   pod.webServer.addRoute(SiteRoute(siteRoot), '/**');
 
   stdout.writeln(
-    'proofgate-serverpod: mode=${gateway ? 'gateway' : 'demo'} '
+    'proofgate-serverpod: mode=${gateway ? 'gateway' : 'demo'} site=$siteName '
     'siteFiles=$siteFiles demoAnswers=${snapshots.length} '
     'upstream=${gateway ? upstream : 'none'}',
   );

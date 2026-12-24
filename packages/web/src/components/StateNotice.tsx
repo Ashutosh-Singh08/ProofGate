@@ -1,4 +1,4 @@
-import type { LoadError } from '../lib/server-data';
+import type { LoadError } from '../lib/load-error';
 
 interface StateNoticeProps {
   title: string;

@@ -1,9 +1,11 @@
 import DemoBanner from '../../../components/DemoBanner';
+import MemoryBrowser from '../../../components/MemoryBrowser';
 import MemoryClient from '../../../components/MemoryClient';
 import { ApiErrorNotice } from '../../../components/StateNotice';
 import { DEMO_REPO_ID, demoDecisions } from '../../../lib/demo';
+import { loadMemoryData, type MemoryData } from '../../../lib/loaders';
 import { loadData } from '../../../lib/server-data';
-import type { DecisionRecord } from '@proofgate/types';
+import { browserDataEnabled } from '../../../lib/static-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,34 +13,19 @@ interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-interface MemoryData {
-  repoId: string | null;
-  decisions: DecisionRecord[];
-  driftQueue: DecisionRecord[];
-}
-
 function firstValue(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
 export default async function MemoryPage({ searchParams }: PageProps) {
+  // The static export has no server to read the cookie: load in the browser.
+  if (browserDataEnabled()) return <MemoryBrowser />;
+
   const params = await searchParams;
   const repoParam = firstValue(params.repoId);
 
   const state = await loadData<MemoryData>({
-    live: async (api) => {
-      let repoId = repoParam ?? null;
-      if (!repoId) {
-        const repos = await api.listRepos({ limit: 1 });
-        repoId = repos.items[0]?.id ?? null;
-      }
-      if (!repoId) return { repoId: null, decisions: [], driftQueue: [] };
-      const [all, drift] = await Promise.all([
-        api.listDecisions(repoId),
-        api.listDecisions(repoId, 'suspended_drift'),
-      ]);
-      return { repoId, decisions: all.items, driftQueue: drift.items };
-    },
+    live: (api) => loadMemoryData(api, { repoId: repoParam }),
     demo: () => {
       const repoId = repoParam ?? DEMO_REPO_ID;
       return {

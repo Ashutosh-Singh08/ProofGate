@@ -36,6 +36,8 @@ export interface BuildServerOptions {
   redisHealth?: () => Promise<boolean>;
   /** Extra `fetch` for the OAuth client (tests). */
   oauthFetch?: typeof fetch;
+  /** Extra `fetch` for the sign-in repository sync (tests). */
+  githubFetch?: typeof fetch;
 }
 
 export async function buildServer(options: BuildServerOptions): Promise<FastifyInstance> {
@@ -122,6 +124,7 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
     metrics,
     oauth,
     ...(options.github ? { github: options.github } : {}),
+    ...(options.githubFetch ? { githubFetch: options.githubFetch } : {}),
     dbHealth: options.dbHealth ?? (async () => true),
     redisHealth: options.redisHealth ?? (async () => true),
   };

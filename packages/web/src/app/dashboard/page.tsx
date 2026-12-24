@@ -1,9 +1,11 @@
+import DashboardBrowser from '../../components/DashboardBrowser';
 import DashboardClient from '../../components/DashboardClient';
 import DemoBanner from '../../components/DemoBanner';
 import { ApiErrorNotice } from '../../components/StateNotice';
 import { DEMO_REPO_ID, demoScanDetail, demoScans, demoVerifications } from '../../lib/demo';
+import { loadDashboardData, type DashboardData } from '../../lib/loaders';
 import { loadData } from '../../lib/server-data';
-import type { ScanDetailResponse, ScanSummary } from '../../lib/api';
+import { browserDataEnabled } from '../../lib/static-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,37 +13,20 @@ interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-interface DashboardData {
-  repoId: string | null;
-  scans: ScanSummary[];
-  nextCursor: string | null;
-  detail: ScanDetailResponse | null;
-}
-
 function firstValue(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
 export default async function DashboardPage({ searchParams }: PageProps) {
+  // The static export has no server to read the cookie: load in the browser.
+  if (browserDataEnabled()) return <DashboardBrowser />;
+
   const params = await searchParams;
   const repoParam = firstValue(params.repoId);
   const scanParam = firstValue(params.scan);
 
   const state = await loadData<DashboardData>({
-    live: async (api) => {
-      let repoId = repoParam ?? null;
-      if (!repoId) {
-        const repos = await api.listRepos({ limit: 1 });
-        repoId = repos.items[0]?.id ?? null;
-      }
-      if (!repoId) {
-        return { repoId: null, scans: [], nextCursor: null, detail: null };
-      }
-      const page = await api.listScans({ repoId, limit: 20 });
-      const scanId = scanParam ?? page.items[0]?.id;
-      const detail = scanId ? await api.getScan(scanId) : null;
-      return { repoId, scans: page.items, nextCursor: page.nextCursor, detail };
-    },
+    live: (api) => loadDashboardData(api, { repoId: repoParam, scan: scanParam }),
     demo: () => {
       const repoId = repoParam ?? DEMO_REPO_ID;
       const page = demoScans({ repoId, limit: 20 });

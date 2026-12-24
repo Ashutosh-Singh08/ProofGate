@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { unauthorized } from '../errors';
 import { assertOauthConfigured, requireAuth } from '../http/auth';
+import { syncUserRepositories } from '../github/installations';
 import {
   clearSessionCookie,
   clearStateCookie,
@@ -56,6 +57,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     const payload: SessionPayload = { sub: user.id, username: user.username, avatarUrl: user.avatarUrl };
     const token = app.jwt.sign(payload, { expiresIn: deps.config.SESSION_TTL_SECONDS });
     setSessionCookie(reply, token, deps.config.SESSION_TTL_SECONDS, secure);
+
+    // Record which repositories this user may read. Without it the dashboard
+    // would list nothing until a webhook happened to create the rows. A
+    // failure here never breaks the sign-in.
+    await syncUserRepositories({
+      token: accessToken,
+      userId: user.id,
+      store: deps.store,
+      apiBaseUrl: deps.config.GITHUB_API_BASE_URL,
+      ...(deps.githubFetch ? { fetchImpl: deps.githubFetch } : {}),
+      logger: deps.logger,
+    }).catch((error: unknown) => {
+      deps.logger.warn({ err: error }, 'repository sync after sign-in failed');
+    });
 
     return reply.redirect(deps.config.DASHBOARD_URL, 302);
   });

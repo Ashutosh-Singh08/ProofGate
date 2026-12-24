@@ -13,25 +13,18 @@
 
 import { cookies } from 'next/headers';
 import {
-  ApiError,
   createApiClient,
   isDemoEnabled,
   resolveApiUrl,
   type ApiClient,
   type ProofGateEnv,
 } from './api';
+import { toLoadError, type LoadError } from './load-error';
+
+export type { LoadError };
+export { toLoadError };
 
 export type DataModeName = 'demo' | 'live';
-
-export interface LoadError {
-  code: string;
-  message: string;
-  status: number;
-  /** The API could not be reached at all. */
-  unreachable: boolean;
-  /** The API is reachable but the caller is not signed in. */
-  unauthorized: boolean;
-}
 
 export interface LoadState<T> {
   mode: DataModeName;
@@ -56,25 +49,6 @@ export async function serverApiClient(): Promise<ApiClient> {
     cookie: cookie.length > 0 ? cookie : undefined,
     timeoutMs: 10_000,
   });
-}
-
-function toLoadError(err: unknown): LoadError {
-  if (err instanceof ApiError) {
-    return {
-      code: err.code,
-      message: err.message,
-      status: err.status,
-      unreachable: err.isUnreachable,
-      unauthorized: err.isUnauthorized,
-    };
-  }
-  return {
-    code: 'internal',
-    message: err instanceof Error ? err.message : String(err),
-    status: 0,
-    unreachable: false,
-    unauthorized: false,
-  };
 }
 
 export async function loadData<T>(options: {

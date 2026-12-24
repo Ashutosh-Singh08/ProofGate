@@ -22,6 +22,8 @@ export interface RouteDeps {
   metrics: Metrics;
   oauth: OAuthClient;
   github?: GitHubClient;
+  /** Extra `fetch` for the sign-in repository sync (tests). */
+  githubFetch?: typeof fetch;
   dbHealth(): Promise<boolean>;
   redisHealth(): Promise<boolean>;
 }

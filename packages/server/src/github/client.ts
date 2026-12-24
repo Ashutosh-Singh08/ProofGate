@@ -95,7 +95,11 @@ export class GitHubClient {
 
   constructor(options: GitHubClientOptions = {}) {
     this.appId = options.appId;
-    this.privateKey = options.privateKey;
+    // Environment variables usually carry the PEM with escaped newlines
+    // (`-----BEGIN…-----\nMII…`); signing needs real ones.
+    this.privateKey = options.privateKey?.includes('\\n')
+      ? options.privateKey.replace(/\\n/g, '\n')
+      : options.privateKey;
     this.staticToken = options.token;
     this.apiBaseUrl = (options.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, '');
     this.userAgent = options.userAgent ?? 'proofgate-server';

@@ -1,4 +1,5 @@
 import { resolveApiUrl } from '../../lib/api';
+import { browserDataEnabled } from '../../lib/static-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,9 +9,15 @@ export const dynamic = 'force-dynamic';
  * The redirect itself happens on the API server (it owns the client id, the
  * state cookie and the callback), so this page only links to it and states
  * what the server stores.
+ *
+ * In browser-data mode (the static export behind the Serverpod front door) the
+ * link is same-origin: the front door forwards `/api/**` to the API, so the
+ * state cookie, the callback and the session cookie all belong to the public
+ * host the visitor is on.
  */
 export default function LoginPage() {
-  const apiUrl = resolveApiUrl();
+  const browserData = browserDataEnabled();
+  const apiUrl = browserData ? '' : resolveApiUrl();
   const loginUrl = `${apiUrl}/api/auth/github/login`;
 
   return (
@@ -37,8 +44,12 @@ export default function LoginPage() {
       </p>
       <p className="pg-muted pg-mono">{loginUrl}</p>
       <p className="pg-muted">
-        The API base URL comes from <code className="pg-mono">PROOFGATE_API_URL</code>. After a
-        successful callback the server redirects to <code className="pg-mono">/dashboard</code>.
+        {browserData
+          ? 'This deployment forwards the request to the ProofGate API, so the whole sign-in happens on this host.'
+          : 'The API base URL comes from '}
+        {browserData ? null : <code className="pg-mono">PROOFGATE_API_URL</code>}
+        {browserData ? ' ' : '. '}After a successful callback the server redirects to{' '}
+        <code className="pg-mono">/dashboard</code>.
       </p>
     </div>
   );

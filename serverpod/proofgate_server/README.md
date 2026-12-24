@@ -3,27 +3,26 @@
 The ProofGate server deployed on Serverpod Cloud
 (<https://proof-gate.serverpod.space/>, project `proof-gate`).
 
-It is the public front door, not the gate itself:
+It is the public front door, not the gate itself. Which of the two static
+exports it serves is decided by `PROOFGATE_API_URL`:
 
-- `assets/web` — the dashboard as a static export built in demo mode
-  (`packages/web/scripts/export-demo.mjs`), served by `lib/src/web/site_route.dart`;
-- `assets/demo-api` — recorded answers of the demo API
-  (`packages/web/scripts/snapshot-demo-api.mjs`), served for
-  `/api/gate-proxy/**` by `lib/src/web/api_route.dart`;
-- `PROOFGATE_API_URL` — when set, `/api/**` is forwarded to the real ProofGate
-  API instead and the recorded answers are not used;
-- `GET /healthz` — `mode`, the number of recorded answers and the number of
-  site files.
+| `PROOFGATE_API_URL` | Site | `/api/**` |
+| --- | --- | --- |
+| unset | `assets/web` — committed sample data with the demo banner | `/api/gate-proxy/**` from `assets/demo-api`; mutations `403`; other paths `503` |
+| set | `assets/web-live` — the pages read the real API in the browser | forwarded to that API, redirects and cookies included, `text/event-stream` streamed |
 
-Mutations are refused with `403` in demo mode, a non-proxy `/api/**` path
-answers `503` when no upstream is configured, and a path that would leave
-`assets/web` answers `404`.
+`GET /healthz` reports the mode and the export (`"site":"demo"|"live"`).
+
+Routes: `lib/src/web/site_route.dart` (static files, `index.html` resolution,
+cache headers), `lib/src/web/api_route.dart` (gateway or snapshots),
+`lib/src/web/health_route.dart`.
 
 ## Run it
 
 ```bash
 dart pub get
-dart run bin/main.dart      # http://localhost:8082
+dart run bin/main.dart                                   # http://localhost:8082
+PROOFGATE_API_URL=http://127.0.0.1:8099 dart run bin/main.dart
 ```
 
 ## Deploy it
@@ -34,4 +33,5 @@ serverpod cloud deploy --non-interactive --yes
 
 Rebuild `assets/` first (`node scripts/serverpod/build-assets.mjs` from the
 repository root) whenever `packages/web` changes. See
-[`docs/DEPLOY-SERVERPOD.md`](../../docs/DEPLOY-SERVERPOD.md).
+[`docs/DEPLOY-SERVERPOD.md`](../../docs/DEPLOY-SERVERPOD.md) and, for the API it
+forwards to, [`docs/DEPLOY-RENDER.md`](../../docs/DEPLOY-RENDER.md).

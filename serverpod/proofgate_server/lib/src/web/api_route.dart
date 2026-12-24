@@ -14,7 +14,9 @@ import 'demo_snapshots.dart';
 ///     the real ProofGate server (Fastify, Postgres, Redis, the analysis
 ///     engine) and the answer is streamed back, including `text/event-stream`
 ///     bodies. The site calls the same-origin proxy `/api/gate-proxy/...`, so
-///     that prefix is removed before forwarding.
+///     that prefix is removed before forwarding. Redirects (`location`) and
+///     cookies come back untouched, so the GitHub OAuth flow — state cookie,
+///     callback, session cookie — completes on the public host.
 ///   - **Demo.** Without an upstream, the proxy path answers from recorded
 ///     snapshots of the demo API and every other path says so with `503`.
 ///     Mutating requests are refused with the same `403` the demo API uses.
@@ -39,6 +41,11 @@ class ApiRoute extends Route {
 
   /// Request headers worth forwarding; hop-by-hop headers are never copied.
   static const _forwardedRequestHeaders = ['cookie', 'accept', 'content-type', 'authorization', 'accept-language'];
+
+  /// Response headers worth forwarding. `location` matters for the OAuth flow:
+  /// `/api/auth/github/login` answers `302` to GitHub and the callback answers
+  /// `302` to the dashboard, and both redirects have to reach the browser.
+  static const _forwardedResponseHeaders = ['location', 'content-disposition', 'www-authenticate', 'retry-after'];
 
   /// Recorded demo answers, used when no upstream API is configured.
   final DemoSnapshots snapshots;
@@ -106,6 +113,10 @@ class ApiRoute extends Route {
     final query = request.url.query;
     final target = Uri.parse('$baseUrl$apiPath${query.isEmpty ? '' : '?$query'}');
     final outgoing = http.Request(request.method.name.toUpperCase(), target);
+    // A redirect belongs to the browser, not to this server: the OAuth flow
+    // sends the visitor to GitHub and back, and following it here would turn
+    // the 302 into whatever the next hop answers for this server.
+    outgoing.followRedirects = false;
     for (final name in _forwardedRequestHeaders) {
       final values = request.headers[name];
       if (values != null && values.isNotEmpty) outgoing.headers[name] = values.join(', ');
@@ -127,10 +138,12 @@ class ApiRoute extends Route {
       return Response(
         response.statusCode,
         headers: Headers.build((headers) {
-          final disposition = response.headers['content-disposition'];
-          if (disposition != null) headers['content-disposition'] = [disposition];
+          for (final name in _forwardedResponseHeaders) {
+            final value = response.headers[name];
+            if (value != null) headers[name] = [value];
+          }
           final cookies = response.headersSplitValues['set-cookie'] ?? const <String>[];
-          if (cookies.isNotEmpty) headers['set-cookie'] = cookies;
+          if (cookies.isNotEmpty) headers['set-cookie'] = cookies.map(_hostOnlyCookie).toList();
           headers['cache-control'] = ['no-store'];
           headers[demoHeader] = ['0'];
           if (isStream) headers['x-accel-buffering'] = ['no'];
@@ -171,5 +184,17 @@ class ApiRoute extends Route {
     } on FormatException {
       return MimeType.octetStream;
     }
+  }
+
+  /// Drops a `Domain=` attribute from a `Set-Cookie` value.
+  ///
+  /// The API issues host-only cookies, so normally there is nothing to drop;
+  /// an upstream that names its own domain would otherwise make the browser
+  /// discard the cookie on the front door, and the session would be lost.
+  static String _hostOnlyCookie(String cookie) {
+    return cookie
+        .split(';')
+        .where((attribute) => !attribute.trim().toLowerCase().startsWith('domain='))
+        .join(';');
   }
 }

@@ -863,30 +863,35 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
 ## Serverpod Cloud deployment ✅
 
 **Live:** <https://proof-gate.serverpod.space/> — Serverpod Cloud project `proof-gate`, region Europe.
-The procedure is in `docs/DEPLOY-SERVERPOD.md`.
+The procedures are in `docs/DEPLOY-SERVERPOD.md` (front door) and `docs/DEPLOY-RENDER.md` (the Node
+API behind it).
 
 Serverpod Cloud runs Dart and ProofGate is TypeScript, so the deployed server
-(`serverpod/proofgate_server`) is the public front door rather than the gate:
+(`serverpod/proofgate_server`) is the public front door rather than the gate. It serves one of two
+static exports of `packages/web`, chosen by the Cloud variable `PROOFGATE_API_URL`:
 
-- it serves `assets/web`, a static export of `packages/web` built in demo mode (47 files,
-  1,844,099 bytes), through `lib/src/web/site_route.dart`;
-- it answers the site's same-origin `/api/gate-proxy/**` calls from `assets/demo-api`, 20 answers
-  recorded from a running demo-mode server (21 files, 156,622 bytes) — not re-implemented in Dart;
-- with the Cloud variable `PROOFGATE_API_URL` set it forwards `/api/**` to the real ProofGate API
-  instead, including `text/event-stream` bodies;
-- `GET /healthz` reports what is being served.
+- unset → `assets/web`, the demo export (47 files, 1,856,433 bytes): committed sample data with the
+  banner, `/api/gate-proxy/**` answered from `assets/demo-api` (20 recorded answers, 21 files,
+  156,622 bytes — not re-implemented in Dart), mutations `403`, other `/api/**` paths `503`;
+- set → `assets/web-live`, the live export (47 files, 1,668,632 bytes): the pages read the real API in
+  the browser, and `/api/**` is forwarded to it, including `text/event-stream` bodies.
 
-The live application was not changed for this: `packages/web/scripts/export-demo.mjs` builds a copy of
-the sources (`.demo-export/`, git-ignored) with `src/app/api` removed, `force-dynamic` switched to
-`force-static` and `output: 'export'`, `trailingSlash: true`.
+`GET /healthz` reports the mode and which export is being served (`"site":"demo"|"live"`).
+
+The live application was not changed for this: `packages/web/scripts/lib/static-export.mjs` builds a
+copy of the sources (`.demo-export/` and `.live-export/`, git-ignored) with `src/app/api` removed,
+`force-dynamic` switched to `force-static` and `output: 'export'`, `trailingSlash: true`. The live
+export additionally sets `NEXT_PUBLIC_PROOFGATE_BROWSER_DATA=1`, so each page renders a client
+component that runs the same loader the server-rendered page runs (`src/lib/loaders.ts`) through the
+same-origin proxy; without it a static page has no server to read the session cookie.
 
 ### Verified
 
 - Deployment `0e867e71-6a55-4121-934d-02026b430cbf`: upload 930 kB, Cloud build 141 s, rollout 108 s,
   all successful.
-- Live: `/`, `/dashboard`, `/dashboard/memory`, `/dashboard/trends`, `/loading` and `/login` all
-  answer `200`; `/healthz` answers
-  `{"ok":true,"service":"proofgate-serverpod","mode":"demo","demoAnswers":20,"siteFiles":47}`;
+- Live (demo mode): `/`, `/dashboard`, `/dashboard/memory`, `/dashboard/trends`, `/loading` and
+  `/login` all answer `200`; `/healthz` answers
+  `{"ok":true,"service":"proofgate-serverpod","mode":"demo","site":"demo","demoAnswers":20,"siteFiles":47}`;
   `/api/gate-proxy/api/scans` answers `200 application/json` (835 bytes) and
   `/api/gate-proxy/api/scans/scan-demo-1/sarif` answers `200 application/sarif+json` (20,030 bytes);
   `/nope` answers the export's `404.html`.
@@ -894,26 +899,52 @@ the sources (`.demo-export/`, git-ignored) with `src/app/api` removed, `force-dy
   scan → memory, trends, login, loading) made 115 requests with one proxy call
   (`200 /api/gate-proxy/api/scans/scan-demo-2`), no failed status, no network failure and no console
   error; every data page carried the "Sample data — not your repository" banner.
+- **Live mode against a stand-in API** (locally; the real API needs Postgres and Redis, which are not
+  available here): `/healthz` reports `"mode":"gateway","site":"live"`; `/api/auth/github/login`
+  answers `302` with `location` and the state cookie, the callback answers `302 /dashboard` with
+  `pg_session`, a wrong state answers `401`; headless Chrome signed in through that chain and then
+  selected a second scan, revoked a decision (`PATCH`, "Decision … is now revoked"), read trends (30
+  day bars, 10 CWE rows, 3 SARIF links) and ran a verification whose stream rendered four progress
+  events — 133 requests, no failed status, no console error.
+- Demo mode was re-checked in the same build: all pages `200`, proxy `200`, mutation `403`, `/nope`
+  `404`.
 - Locally (`dart run bin/main.dart`, port 8082): mutations answer `403` with the demo API's read-only
   message, a non-proxy `/api/**` path answers `503`, a path that tries to leave the export answers
   `404`, `HEAD` works and `/_next/static/**` is served `public, max-age=31536000, immutable`.
 - `dart analyze` is clean on the workspace.
 
+### Two defects the deployment work exposed, both fixed
+
+1. **The gateway followed upstream redirects.** `package:http` follows them by default, so the
+   `302` from `/api/auth/github/login` was chased inside the server and the browser received whatever
+   the next hop answered (`401`) instead of the redirect. `followRedirects` is now off and
+   `location` is forwarded.
+2. **Nothing ever wrote `repo_members`.** Repositories are created by the pull-request webhook and
+   `GET /api/repos` joins on membership, so a freshly deployed server answered an empty list and
+   `403` on every repository route — login worked and the dashboard looked broken. The OAuth callback
+   now syncs the installations and repositories the signed-in user may access
+   (`src/github/installations.ts`), recording the role GitHub reports for that user; a sync failure
+   never breaks a sign-in. `GitHubClient` also accepts a private key whose newlines were escaped for
+   an environment variable.
+
 ### Limits
 
-- **Sample data only.** The real ProofGate API (Fastify, Postgres, Redis, the engine) is not deployed
-  anywhere public, so the live site shows the committed demo fixtures and refuses every mutation with
-  `403`. Gateway mode was exercised locally only, never against a public API.
+- **Sample data until an API is configured.** The real ProofGate API is not deployed anywhere public
+  yet, so the live site shows the committed demo fixtures and refuses every mutation with `403`.
+  Gateway mode was exercised locally against a stand-in API only, never against a public API; the
+  Render blueprint (`render.yaml`) was written but never applied.
 - **Cloud's edge replaces 5xx bodies.** `/api/health` returns the Dart JSON locally, but live it
   returns Serverpod's own `503 Service Unavailable` HTML page (2,269 bytes); a gateway `502` will be
   replaced the same way.
+- **Webhooks are not proxied** — only `/api/**` is forwarded, so the GitHub App webhook has to point
+  at the API host.
 - **Starter plan.** Compute small — 256 MB, 0–1 podlets, scale to zero, so the first request after an
   idle period takes a few seconds. The Cloud database (small, 1024 MB / 2 GB storage) exists but is
   unused; the trial ends 2027-01-24.
 - **No Serverpod endpoints.** The server registers three web routes and no `Endpoint` methods, so
   `proofgate_client` carries only the generated protocol.
-- **The assets are committed** (about 2 MB) so a deploy reproduces what is live; they must be rebuilt
-  with `node scripts/serverpod/build-assets.mjs` after any change to `packages/web`.
+- **The assets are committed** (about 3.5 MB) so a deploy reproduces what is live; they must be
+  rebuilt with `node scripts/serverpod/build-assets.mjs` after any change to `packages/web`.
 
 ## Test totals
 
@@ -928,8 +959,8 @@ them in parallel made Vitest workers die on Windows, and a failure now names its
 | verifier | `pnpm --filter @proofgate/verifier run test` | 73 |
 | lsp | `pnpm --filter @proofgate/lsp run test` | 50 |
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
-| server | `pnpm --filter @proofgate/server run test` | 131 |
-| web | `pnpm --filter @proofgate/web run test` | 90 |
+| server | `pnpm --filter @proofgate/server run test` | 140 |
+| web | `pnpm --filter @proofgate/web run test` | 101 |
 | console | `pnpm --filter @proofgate/console run test` | 157 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
@@ -940,7 +971,7 @@ All ten PRD milestones now exist in this repository. What remains, in order of v
 | Item | Why it is not here |
 | --- | --- |
 | Express recogniser support for `require('express').Router()`, factory mounts and routers received as function parameters | diagnosed and reproduced in milestone 10; it is the dominant recall loss on real repositories |
-| Deploying the real API (`packages/server` + Postgres + Redis) | the Serverpod Cloud deployment serves the site with sample data; the `deploy/` artefacts build and run locally only and the compose stack was never brought up |
+| Deploying the real API (`packages/server` + Postgres + Redis) | the blueprint and runbook exist (`render.yaml`, `docs/DEPLOY-RENDER.md`) but were never applied: no Render deploy, no GitHub App, no real pull request scanned end to end |
 | Live GitHub App verification | no App credentials; every GitHub call is tested through an injected fetch |
 | A real editor session for milestone 6 | no VS Code host here; the extension host is type-checked, the language server is exercised over a real connection |
 | k6 load test | k6 is not installed; `benchmarks/k6-webhook-load.js` is unexecuted |

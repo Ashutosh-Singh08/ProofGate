@@ -74,6 +74,15 @@ ENV NODE_ENV=production \
     PORT=8080
 WORKDIR /app
 
+# The verifier's worktree sandbox runs `git worktree` inside the repository it
+# scanned, and the API fetches GitHub tarballs over TLS. Every repository in
+# here is created by this container, so `safe.directory` is opened up rather
+# than leaving `git` to refuse a checkout it does not own.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && git config --system --add safe.directory '*' \
+ && rm -rf /var/lib/apt/lists/*
+
 # Production dependencies only.
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=prod-deps --chown=node:node /app/packages/server/node_modules ./packages/server/node_modules

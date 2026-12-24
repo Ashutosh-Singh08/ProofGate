@@ -198,6 +198,34 @@ describe('GitHubClient', () => {
     expect(tokenCalls).toBe(1);
   });
 
+  it('accepts a private key whose newlines were escaped for an environment variable', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const escaped = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString().replace(/\n/g, '\\n');
+
+    const stub = fakeFetch((url) => {
+      if (url.endsWith('/app/installations/5/access_tokens')) {
+        return { body: { token: 'ghs_installation', expires_at: '2099-01-01T00:00:00Z' } };
+      }
+      return { status: 404, body: {} };
+    });
+
+    const client = new GitHubClient({
+      appId: 12345,
+      privateKey: escaped,
+      fetchImpl: stub.impl,
+      now: () => 1_700_000_000_000,
+    });
+
+    await client.getInstallationToken(5);
+
+    const authorization = new Headers(stub.calls[0]!.init.headers as ConstructorParameters<typeof Headers>[0]).get('authorization')!;
+    const [header, payload, signature] = authorization.slice('Bearer '.length).split('.');
+    const verifier = createVerify('RSA-SHA256');
+    verifier.update(`${header}.${payload}`);
+    verifier.end();
+    expect(verifier.verify(publicKey, Buffer.from(signature!, 'base64url'))).toBe(true);
+  });
+
   it('creates and updates check runs with the documented payloads', async () => {
     const stub = fakeFetch((url, init) => {
       if (url.endsWith('/check-runs')) {

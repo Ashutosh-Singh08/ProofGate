@@ -33,12 +33,22 @@ export interface TestContext {
 export interface TestServerOptions {
   env?: Record<string, string | undefined>;
   oauthFetch?: typeof fetch;
+  githubFetch?: typeof fetch;
   dbHealth?: () => Promise<boolean>;
   redisHealth?: () => Promise<boolean>;
 }
 
-export async function createTestServer(options: TestServerOptions = {}): Promise<TestContext> {
-  const config = loadConfig({
+/**
+ * No network from a test: the sign-in repository sync answers "not available"
+ * unless the test injects its own `fetch`.
+ */
+const noGithubFetch = (async () =>
+  new Response(JSON.stringify({ message: 'not stubbed' }), {
+    status: 404,
+    headers: { 'content-type': 'application/json' },
+  })) as typeof fetch;
+
+export async function createTestServer(options: TestServerOptions = {}): Promise<TestContext> {  const config = loadConfig({
     JWT_SECRET: TEST_JWT_SECRET,
     GITHUB_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
     SESSION_TTL_SECONDS: '3600',
@@ -73,6 +83,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     metrics,
     oauth,
     ...(options.oauthFetch ? { oauthFetch: options.oauthFetch } : {}),
+    githubFetch: options.githubFetch ?? noGithubFetch,
     ...(options.dbHealth ? { dbHealth: options.dbHealth } : {}),
     ...(options.redisHealth ? { redisHealth: options.redisHealth } : {}),
   });
