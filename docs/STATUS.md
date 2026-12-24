@@ -655,7 +655,8 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   cards), `/login` (GitHub OAuth entry), `/dashboard` (keyset-paginated scan list, React Flow
   attack-path graph, context-budget trace, live SSE verification runner), `/dashboard/memory`
   (decision memory + `suspended_drift` queue, revoke/restore), `/dashboard/trends` (scans per day,
-  p50/p95 latency, CWE distribution, verification pass rate, SARIF export), plus
+  p50/p95 latency, CWE distribution, verification pass rate, SARIF export), `/loading` (the
+  loading screen on its own), plus
   `/api/gate-proxy/[...path]` — a same-origin proxy that forwards the session cookie and streams SSE.
 - **Data layer:** `src/lib/api.ts` is a typed client with an injectable `fetch`; pages render
   server-side. With no API listening the UI says so (`API unreachable — the scan list could not be
@@ -667,18 +668,19 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   (three cards say "not measured"); demo scans/findings come from real `@proofgate/core` runs on
   throw-away git copies of `benchmarks/fixtures/*`; demo decisions and the two verification jobs are
   hand-written and labelled as samples in the UI.
-- **Loading screen** (`src/app/loading.tsx` + `src/components/LoadingScreen.tsx`): the shield mark
-  (`src/components/ProofGateLogo.tsx`, geometry in `src/lib/logo.ts`) drawn in the page colours —
-  text colour for the dark half, accent for the other one, `--ok` for the check — with the halves
-  sliding in, the check drawing itself, a slow float and an indeterminate bar. It is a
-  `role="status"` block, the bar is `aria-hidden`, and `prefers-reduced-motion` shows the finished
-  mark without motion.
+- **Loading screen** (`src/app/loading.tsx` + `src/components/LoadingScreen.tsx`): the supplied
+  shield artwork as `public/proofgate-mark.png` (400×477, the paper background cut out, navy half,
+  teal half, green check), scaling in, floating slowly above the name and an indeterminate bar. It
+  is a `role="status"` block, the bar is `aria-hidden`, and `prefers-reduced-motion` shows the
+  finished mark without motion. In dark mode the mark gets a light rim, because its navy half is
+  almost the dark page colour. `/loading` (`src/app/loading/page.tsx`) shows the same screen on its
+  own, so it can be opened at any time.
 
 ### Verified
 
-- `tsc --noEmit -p tsconfig.json`, `tsc -p tsconfig.test.json`, **94 vitest tests** (API client with
+- `tsc --noEmit -p tsconfig.json`, `tsc -p tsconfig.test.json`, **90 vitest tests** (API client with
   injected fetch, graph builder, trend maths, formatting, keyset cursors, SSE parsing, demo
-  fixtures/schema, shield-mark geometry).
+  fixtures/schema).
 - `next build` succeeds; `next start` returns **200** for `/`, `/login`, `/dashboard`,
   `/dashboard/memory`, `/dashboard/trends` with and without demo mode.
 - **Live read path against the real server:** with `packages/server` running on the Docker Postgres
@@ -687,9 +689,9 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   and the API contract together.
 - Accessibility basics are in the markup (tablist/tabpanel with arrow keys, focusable attack-path
   steps, detail panel).
-- The loading screen was rendered in headless Chrome in light, dark and reduced-motion modes through
-  a temporary preview route that was removed afterwards; the mark resolves to the theme colours
-  (`rgb(20, 24, 31)`, `rgb(11, 95, 255)`, `rgb(10, 107, 61)` in light mode).
+- The loading screen was rendered in headless Chrome in light, dark and reduced-motion modes from
+  the production build, both on `/loading` and while `/dashboard` was waiting on a deliberately slow
+  API; the streamed HTML of `/dashboard` carries the loading markup before the page resolves.
 
 ### Not verified
 
@@ -849,7 +851,7 @@ them in parallel made Vitest workers die on Windows, and a failure now names its
 | lsp | `pnpm --filter @proofgate/lsp run test` | 50 |
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 131 |
-| web | `pnpm --filter @proofgate/web run test` | 94 |
+| web | `pnpm --filter @proofgate/web run test` | 90 |
 | console | `pnpm --filter @proofgate/console run test` | 157 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 

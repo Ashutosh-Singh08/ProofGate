@@ -875,55 +875,23 @@ h4 {
 
 /* --------------------------------------------------------------- loading */
 
-.pg-logo {
-  /* The mark takes the page colours: the text colour for the dark half, the
-     accent for the other one and the "pass" green for the check. */
-  --pg-logo-left: var(--fg);
-  --pg-logo-right: var(--accent);
-  --pg-logo-check: var(--ok);
+.pg-load__mark {
+  /* The supplied artwork, shown exactly as drawn. */
   display: block;
-  width: 6rem;
+  width: 8.5rem;
   height: auto;
-  overflow: visible;
-  animation: pg-logo-float 3.4s ease-in-out 1.5s infinite;
+  animation:
+    pg-load-mark-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both,
+    pg-load-float 3.4s ease-in-out 0.9s infinite;
 }
 
 @media (prefers-color-scheme: dark) {
-  /* A near-black half would disappear on a dark page. */
-  .pg-logo {
-    --pg-logo-left: #5b6b85;
+  /* The dark half of the mark is almost the dark page colour, so the outline
+     gets a light rim and the shape stays readable. */
+  .pg-load__mark {
+    filter: drop-shadow(0 0 0.5px rgba(238, 241, 245, 0.9))
+      drop-shadow(0 0 1.5px rgba(238, 241, 245, 0.55));
   }
-}
-
-.pg-logo--hero {
-  width: 8.5rem;
-}
-
-.pg-logo__shape--left {
-  fill: var(--pg-logo-left);
-}
-
-.pg-logo__shape--right {
-  fill: var(--pg-logo-right);
-}
-
-.pg-logo__check {
-  fill: none;
-  stroke: var(--pg-logo-check);
-  stroke-linejoin: miter;
-  stroke-linecap: butt;
-  /* `pathLength="1"` on the element: one unit is the whole stroke. */
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: pg-logo-draw 0.7s ease-out 0.45s forwards;
-}
-
-.pg-logo__half--left {
-  animation: pg-logo-enter-left 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
-.pg-logo__half--right {
-  animation: pg-logo-enter-right 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .pg-load {
@@ -969,9 +937,9 @@ h4 {
   animation: pg-load-slide 1.3s ease-in-out infinite;
 }
 
-@keyframes pg-logo-enter-left {
+@keyframes pg-load-mark-in {
   from {
-    transform: translateX(-16px);
+    transform: scale(0.86);
     opacity: 0;
   }
   to {
@@ -980,24 +948,7 @@ h4 {
   }
 }
 
-@keyframes pg-logo-enter-right {
-  from {
-    transform: translateX(16px);
-    opacity: 0;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-
-@keyframes pg-logo-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes pg-logo-float {
+@keyframes pg-load-float {
   0%,
   100% {
     transform: translateY(0);
@@ -1017,14 +968,8 @@ h4 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pg-logo,
-  .pg-logo__half,
-  .pg-logo__check,
+  .pg-load__mark,
   .pg-load__bar-fill {
     animation: none;
-  }
-
-  .pg-logo__check {
-    stroke-dashoffset: 0;
   }
 }
