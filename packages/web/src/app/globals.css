@@ -884,16 +884,22 @@ h4 {
 
 /* --------------------------------------------------------------- loading */
 
-/* A full-screen takeover, like the reference project workspace's loader:
-   the parts of the mark arrive, snap together and "click", the name rises
-   under it and a track fills. After the entrance it keeps breathing (slow
-   float, shimmer on the track) until the page is ready. */
+/* A full-screen splash in the style of the reference loader: the parts of the
+   mark arrive, snap together and "click", the name rises under it and a track
+   fills; then the whole screen fades away. If the page is still loading, the
+   story starts again.
+
+   One cycle is `--pg-load-cycle` (2.8 s): the 2 s story, 0.3 s fade-out and
+   0.5 s of empty screen. The keyframes below are written in percentages of the
+   cycle. Nothing is shown during the first `--pg-load-delay` (0.2 s), so a
+   page that answers immediately never flashes a loading screen. */
 body:has(.pg-load) {
   overflow: hidden;
 }
 
 .pg-load {
-  --pg-load-duration: 2s;
+  --pg-load-cycle: 2.8s;
+  --pg-load-delay: 0.2s;
   position: fixed;
   inset: 0;
   z-index: 1000;
@@ -903,6 +909,7 @@ body:has(.pg-load) {
   background: var(--bg);
   color: var(--fg);
   text-align: center;
+  animation: pg-load-screen var(--pg-load-cycle) ease-in-out var(--pg-load-delay) infinite both;
 }
 
 .pg-load__brand {
@@ -925,13 +932,10 @@ body:has(.pg-load) {
 
 .pg-load__settle {
   transform-origin: center bottom;
-  animation: pg-load-settle var(--pg-load-duration) ease-in-out both;
+  animation: pg-load-settle var(--pg-load-cycle) ease-in-out var(--pg-load-delay) infinite both;
 }
 
-.pg-load__float {
-  animation: pg-load-float 4.2s ease-in-out calc(var(--pg-load-duration) + 0.4s) infinite;
-}
-
+/* The band arrives as two halves that close on the gap in the middle. */
 .pg-load__band,
 .pg-load__check {
   position: absolute;
@@ -941,22 +945,21 @@ body:has(.pg-load) {
   height: 100%;
 }
 
-/* The band arrives as two halves that close on the gap in the middle. */
 .pg-load__band--left {
   clip-path: inset(0 50% 0 0);
   transform-origin: 25% 50%;
-  animation: pg-load-half-left var(--pg-load-duration) ease-in-out both;
+  animation: pg-load-half-left var(--pg-load-cycle) ease-in-out var(--pg-load-delay) infinite both;
 }
 
 .pg-load__band--right {
   clip-path: inset(0 0 0 50%);
   transform-origin: 75% 50%;
-  animation: pg-load-half-right var(--pg-load-duration) ease-in-out both;
+  animation: pg-load-half-right var(--pg-load-cycle) ease-in-out var(--pg-load-delay) infinite both;
 }
 
 .pg-load__check {
   transform-origin: 50% 50%;
-  animation: pg-load-check var(--pg-load-duration) ease-out both;
+  animation: pg-load-check var(--pg-load-cycle) ease-out var(--pg-load-delay) infinite both;
 }
 
 /* The "click" marks: three short strokes either side of the mark, shown for
@@ -974,7 +977,7 @@ body:has(.pg-load) {
   stroke-width: 12;
   stroke-linecap: round;
   opacity: 0;
-  animation: pg-load-click var(--pg-load-duration) ease-out both;
+  animation: pg-load-click var(--pg-load-cycle) ease-out var(--pg-load-delay) infinite both;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -992,7 +995,7 @@ body:has(.pg-load) {
   font-weight: 700;
   line-height: 1;
   letter-spacing: -0.02em;
-  animation: pg-load-rise var(--pg-load-duration) ease-out both;
+  animation: pg-load-rise var(--pg-load-cycle) ease-out var(--pg-load-delay) infinite both;
 }
 
 .pg-load__track {
@@ -1012,42 +1015,47 @@ body:has(.pg-load) {
   border-radius: inherit;
   background: var(--accent);
   transform-origin: left;
-  animation: pg-load-fill var(--pg-load-duration) ease-in-out both;
-}
-
-.pg-load__shimmer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 40%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.75), transparent);
-  opacity: 0;
-  animation: pg-load-shimmer 1.8s ease-in-out calc(var(--pg-load-duration) * 0.8) infinite;
+  animation: pg-load-fill var(--pg-load-cycle) ease-in-out var(--pg-load-delay) infinite both;
 }
 
 .pg-load__label {
   margin: 0;
   color: var(--fg-muted);
   font-size: 0.95rem;
-  animation: pg-load-fade var(--pg-load-duration) ease-out both;
+  animation: pg-load-fade var(--pg-load-cycle) ease-out var(--pg-load-delay) infinite both;
 }
 
+/* The screen: in during the first moments of the story, out when it ends. */
+@keyframes pg-load-screen {
+  0% {
+    opacity: 0;
+  }
+  4%,
+  71.4% {
+    opacity: 1;
+  }
+  82%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Story keyframes: 0-71.4 % of the cycle is the 2 s story. */
 @keyframes pg-load-half-left {
   0% {
     transform: translateX(-90%) rotate(-12deg);
     opacity: 0;
   }
-  12% {
+  8.6% {
     opacity: 1;
   }
-  34% {
+  24.3% {
     transform: translateX(5%) rotate(2deg);
   }
-  44% {
+  31.4% {
     transform: translateX(-1.5%) rotate(-0.6deg);
   }
-  52%,
+  37.1%,
   100% {
     transform: none;
     opacity: 1;
@@ -1059,16 +1067,16 @@ body:has(.pg-load) {
     transform: translateX(90%) rotate(12deg);
     opacity: 0;
   }
-  12% {
+  8.6% {
     opacity: 1;
   }
-  34% {
+  24.3% {
     transform: translateX(-5%) rotate(-2deg);
   }
-  44% {
+  31.4% {
     transform: translateX(1.5%) rotate(0.6deg);
   }
-  52%,
+  37.1%,
   100% {
     transform: none;
     opacity: 1;
@@ -1077,34 +1085,34 @@ body:has(.pg-load) {
 
 @keyframes pg-load-settle {
   0%,
-  40%,
-  58%,
+  28.6%,
+  41.4%,
   100% {
     transform: none;
   }
-  46% {
+  32.8% {
     transform: scale(1.04, 0.94);
   }
-  52% {
+  37.1% {
     transform: scale(0.985, 1.02);
   }
 }
 
 @keyframes pg-load-check {
   0%,
-  48% {
+  34.3% {
     transform: scale(0.35) rotate(-10deg);
     opacity: 0;
   }
-  60% {
+  42.9% {
     transform: scale(1.14) rotate(2deg);
     opacity: 1;
   }
-  68% {
+  48.6% {
     transform: scale(0.96) rotate(-0.5deg);
     opacity: 1;
   }
-  76%,
+  54.3%,
   100% {
     transform: none;
     opacity: 1;
@@ -1113,14 +1121,14 @@ body:has(.pg-load) {
 
 @keyframes pg-load-click {
   0%,
-  50% {
+  35.7% {
     opacity: 0;
     scale: 0.9;
   }
-  58% {
+  41.4% {
     opacity: 1;
   }
-  74%,
+  52.9%,
   100% {
     opacity: 0;
     scale: 1.14;
@@ -1129,11 +1137,11 @@ body:has(.pg-load) {
 
 @keyframes pg-load-rise {
   0%,
-  30% {
+  21.4% {
     opacity: 0;
     transform: translateY(10px);
   }
-  55%,
+  39.3%,
   100% {
     opacity: 1;
     transform: none;
@@ -1142,10 +1150,10 @@ body:has(.pg-load) {
 
 @keyframes pg-load-fade {
   0%,
-  55% {
+  39.3% {
     opacity: 0;
   }
-  80%,
+  57.1%,
   100% {
     opacity: 1;
   }
@@ -1155,58 +1163,23 @@ body:has(.pg-load) {
   0% {
     transform: scaleX(0);
   }
-  78%,
+  55.7%,
   100% {
-    /* Never quite full: the page is not ready yet. */
-    transform: scaleX(0.9);
+    transform: scaleX(1);
   }
 }
 
-@keyframes pg-load-shimmer {
-  0% {
-    transform: translateX(-120%);
-    opacity: 0;
-  }
-  20%,
-  80% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(360%);
-    opacity: 0;
-  }
-}
-
-@keyframes pg-load-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-6px);
-  }
-}
-
-/* Without motion the finished screen is shown as it is: the mark assembled,
-   the name, the track nearly full and no click marks. */
+/* Without motion the finished screen stays up until the page is ready: mark
+  assembled, name, full track, status text and no click marks. */
 @media (prefers-reduced-motion: reduce) {
+  .pg-load,
   .pg-load__settle,
-  .pg-load__float,
   .pg-load__band,
   .pg-load__check,
   .pg-load__click,
   .pg-load__word,
   .pg-load__label,
-  .pg-load__fill,
-  .pg-load__shimmer {
-    animation: none;
-  }
-
-  .pg-load__shimmer {
-    display: none;
-  }
-
   .pg-load__fill {
-    transform: scaleX(0.9);
+    animation: none;
   }
 }

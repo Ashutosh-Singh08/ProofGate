@@ -9,14 +9,14 @@ interface LoadingScreenProps {
  * The supplied shield artwork arrives in parts: the two halves of the band
  * slide in from the sides and snap together, the mark settles with a small
  * squash, the green check pops in and the "click" marks flash around it. The
- * name then sits under it with a progress track that fills and keeps
- * shimmering while the wait goes on.
+ * name then rises under it, the track fills, and the whole screen fades away.
+ * If the page is still loading, the story starts again.
  *
  * The artwork is `public/proofgate-mark.png` split into `proofgate-band.png`
  * and `proofgate-check.png`; the two layers together are that image pixel for
  * pixel, so the finished mark is exactly the supplied one. Everything here is
  * decorative except the status text, and `prefers-reduced-motion` shows the
- * finished screen without any movement.
+ * finished screen without any movement or fade.
  */
 export default function LoadingScreen({ label = 'Loading…' }: LoadingScreenProps) {
   return (
@@ -61,7 +61,6 @@ export default function LoadingScreen({ label = 'Loading…' }: LoadingScreenPro
         <p className="pg-load__word">ProofGate</p>
         <span className="pg-load__track" aria-hidden="true">
           <span className="pg-load__fill" />
-          <span className="pg-load__shimmer" />
         </span>
         <p className="pg-load__label">{label}</p>
       </div>

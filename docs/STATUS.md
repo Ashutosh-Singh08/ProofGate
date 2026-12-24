@@ -669,18 +669,20 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   throw-away git copies of `benchmarks/fixtures/*`; demo decisions and the two verification jobs are
   hand-written and labelled as samples in the UI.
 - **Loading screen** (`src/app/loading.tsx` + `src/components/LoadingScreen.tsx`): a full-screen
-  overlay that assembles the supplied shield artwork. `public/proofgate-mark.png` (400×477, the
-  paper background cut out) is the source; `public/proofgate-band.png` and
-  `public/proofgate-check.png` are that image split into layers (band 68,658 opaque pixels, check
-  12,283, the check region 198×160 at x=104, y=159), and the two layers together are the original
-  pixel for pixel. Over `--pg-load-duration` (2 s) the two halves of the band slide in from the
-  sides and snap on the gap, the mark settles with a small squash, the green check pops in and six
-  "click" strokes flash around it; the name rises, a track fills to 90 % (never full: the page is
-  not ready) and shimmers while the wait goes on, and the mark floats slowly. It is a
-  `role="status"` block, the artwork and the track are decorative, and `prefers-reduced-motion`
-  shows the finished screen without motion. In dark mode the mark gets a light rim, because its
-  navy half is almost the dark page colour. `/loading` (`src/app/loading/page.tsx`) shows the same
-  screen on its own, so it can be opened at any time.
+  splash that assembles the supplied shield artwork, fades away, and starts again if the page is
+  still loading. `public/proofgate-mark.png` (400×477, the paper background cut out) is the source;
+  `public/proofgate-band.png` and `public/proofgate-check.png` are that image split into layers
+  (band 68,658 opaque pixels, check 12,283, the check region 198×160 at x=104, y=159), and the two
+  layers together are the original pixel for pixel. One cycle is `--pg-load-cycle` (2.8 s): a 2 s
+  story — the two halves of the band slide in from the sides and snap on the gap, the mark settles
+  with a small squash, the green check pops in and six "click" strokes flash around it, the name
+  rises and the track fills — then 0.3 s of fade-out and 0.5 s of empty screen. Nothing is shown
+  during the first `--pg-load-delay` (0.2 s), so a page that answers immediately shows no splash at
+  all. It is a `role="status"` block, the artwork and the track are decorative, and
+  `prefers-reduced-motion` shows the finished screen, without motion or fade, until the page is
+  ready. In dark mode the mark gets a light rim, because its navy half is almost the dark page
+  colour. `/loading` (`src/app/loading/page.tsx`) shows the same screen on its own, so it can be
+  opened at any time.
 
 ### Verified
 
@@ -695,10 +697,19 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   and the API contract together.
 - Accessibility basics are in the markup (tablist/tabpanel with arrow keys, focusable attack-path
   steps, detail panel).
-- The loading screen was rendered in headless Chrome in light, dark and reduced-motion modes from
-  the production build on `/loading`, and the entrance was recorded as screencast frames (53 frames
-  over 2.6 s: halves closed at ~0.9 s, check and click marks at ~1.2–1.4 s, label at ~1.8 s). The
-  streamed HTML of `/dashboard` carries the loading markup before the page resolves.
+- The loading screen was sampled every ~80 ms in headless Chrome on the production build, light
+  mode: the screen stays at opacity 0 for the first 0.2 s, fades in by ~0.37 s, the halves meet at
+  ~1.08 s (overshoot +6.5 px at ~0.87 s), the word is in by ~1.33 s, the check by ~1.40 s, the click
+  marks peak at ~1.40 s and are gone by ~1.73 s, the label is in by ~1.89 s with the track full, the
+  screen is at 0.49 opacity at ~2.04 s and gone by ~2.57 s, and the story restarts ~2.8 s after it
+  began. Reduced motion shows the finished screen with opacity 1 and no movement, still up after
+  2.5 s. Stills at the click moment, the finished story and the fade-out were captured in light and
+  dark mode.
+- On a real navigation of the demo site the overlay is cut short, because Next.js removes it as
+  soon as the page is ready: a direct load of `/dashboard` kept it in the DOM for about 0.6 s, and a
+  link click from `/` to `/dashboard` reached only opacity 0.19 before the page took over (so fast
+  navigations show no splash at all, which is what the 0.2 s delay is for).
+- The streamed HTML of `/dashboard` carries the loading markup before the page resolves.
 - Demo mode was walked end to end on the production build: `/`, `/login`, `/dashboard`,
   `/dashboard/memory` and `/dashboard/trends` all returned 200 and rendered the committed sample
   data with its banner. The 30-day "scans per day" chart now fits the card at 1280 px (it used to
