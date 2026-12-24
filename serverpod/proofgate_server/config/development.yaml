@@ -1,0 +1,27 @@
+# Local development. `dart run bin/main.dart` (or `serverpod start`) from this
+# directory; the site is then on http://localhost:8082.
+
+apiServer:
+  port: 8080
+  publicHost: localhost
+  publicPort: 8080
+  publicScheme: http
+
+insightsServer:
+  port: 8081
+  publicHost: localhost
+  publicPort: 8081
+  publicScheme: http
+
+# The web server is what serves the dashboard and the `/api/**` routes.
+webServer:
+  port: 8082
+  publicHost: localhost
+  publicPort: 8082
+  publicScheme: http
+
+maxRequestSize: 524288
+
+sessionLogs:
+  consoleEnabled: true
+  consoleLogFormat: text

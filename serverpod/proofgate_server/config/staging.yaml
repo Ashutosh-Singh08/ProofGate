@@ -1,0 +1,25 @@
+# Staging. Same ports as production behind a public host.
+
+apiServer:
+  port: 8080
+  publicHost: proof-gate.api.serverpod.space
+  publicPort: 443
+  publicScheme: https
+
+insightsServer:
+  port: 8081
+  publicHost: proof-gate.insights.serverpod.space
+  publicPort: 443
+  publicScheme: https
+
+webServer:
+  port: 8082
+  publicHost: proof-gate.serverpod.space
+  publicPort: 443
+  publicScheme: https
+
+maxRequestSize: 524288
+
+sessionLogs:
+  consoleEnabled: true
+  consoleLogFormat: json

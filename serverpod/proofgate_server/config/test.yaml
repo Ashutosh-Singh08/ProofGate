@@ -1,0 +1,19 @@
+# Test run mode. The web server is on 8082 like development.
+
+apiServer:
+  port: 8080
+  publicHost: localhost
+  publicPort: 8080
+  publicScheme: http
+
+webServer:
+  port: 8082
+  publicHost: localhost
+  publicPort: 8082
+  publicScheme: http
+
+maxRequestSize: 524288
+
+sessionLogs:
+  consoleEnabled: true
+  consoleLogFormat: text

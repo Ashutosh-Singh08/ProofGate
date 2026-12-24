@@ -1,0 +1,22 @@
+name: proofgate_server
+description: ProofGate on Serverpod Cloud — serves the dashboard and fronts the ProofGate API.
+# version: 1.0.0
+
+environment:
+  sdk: '^3.12.2'
+
+resolution: workspace
+
+dependencies:
+  serverpod: 4.2.0
+  # Forwarding `/api/**` to the real ProofGate API.
+  http: ^1.7.0
+  # Safe paths for the files under `assets/`.
+  path: ^1.9.0
+
+dev_dependencies:
+  lints: '>=3.0.0 <7.0.0'
+
+serverpod:
+  # Show local development session alerts as desktop notifications.
+  enable_development_notifications: true

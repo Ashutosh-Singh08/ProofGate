@@ -1,0 +1,1 @@
+{"jobId":"verify-demo-skipped","scanId":"scan-demo-1","findingId":"CWE-78:e375154798f2","status":"SKIPPED","attempts":0,"summary":"Sample job: no LLM provider is configured, so no patch was proposed and nothing was executed.","patchDiff":"","exploitTest":"","logs":[]}

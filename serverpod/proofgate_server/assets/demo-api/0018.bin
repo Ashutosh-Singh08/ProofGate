@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ProofGate (demo sample)",
+          "informationUri": "https://github.com/proofgate",
+          "rules": [
+            {
+              "id": "auth",
+              "name": "auth",
+              "shortDescription": {
+                "text": "Unauthenticated ACTION action:updateProfile"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-306"
+                ]
+              }
+            },
+            {
+              "id": "sqli",
+              "name": "sqli",
+              "shortDescription": {
+                "text": "SQL injection in ACTION action:updateProfile"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-89"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated ACTION action:updateProfile"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/actions.js"
+                },
+                "region": {
+                  "startLine": 6,
+                  "endLine": 10
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:236eb8ed9497",
+            "proofgateAstHash": "a29c8c672cd84be5285e27f7b0ae82a203cd43e39b5c1b67dc52c5c1ba085751"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "sqli",
+          "level": "error",
+          "message": {
+            "text": "SQL injection in ACTION action:updateProfile"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/actions.js"
+                },
+                "region": {
+                  "startLine": 8,
+                  "endLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-89:183a2e7f8bcc",
+            "proofgateAstHash": "a29c8c672cd84be5285e27f7b0ae82a203cd43e39b5c1b67dc52c5c1ba085751"
+          },
+          "properties": {
+            "cwe": "CWE-89",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.8,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated GET /api/users/:id"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/api/users/[id]/route.js"
+                },
+                "region": {
+                  "startLine": 4,
+                  "endLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:c85c3302b904",
+            "proofgateAstHash": "66a2ca6ab91a52212ae1d45a37886941edcb3b7aec9f64bda931b0cc96a7e08b"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "sqli",
+          "level": "error",
+          "message": {
+            "text": "SQL injection in GET /api/users/:id"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/api/users/[id]/route.js"
+                },
+                "region": {
+                  "startLine": 6,
+                  "endLine": 6
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-89:036335dace4c",
+            "proofgateAstHash": "66a2ca6ab91a52212ae1d45a37886941edcb3b7aec9f64bda931b0cc96a7e08b"
+          },
+          "properties": {
+            "cwe": "CWE-89",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.8,
+            "status": "pre_existing_relevant"
+          }
+        }
+      ]
+    }
+  ]
+}

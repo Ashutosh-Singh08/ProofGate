@@ -1,0 +1,28 @@
+# Production on Serverpod Cloud. The public hosts are the Cloud URLs of the
+# `proof-gate` project; Cloud terminates TLS and routes the Web URL to the web
+# server port.
+
+apiServer:
+  port: 8080
+  publicHost: proof-gate.api.serverpod.space
+  publicPort: 443
+  publicScheme: https
+
+insightsServer:
+  port: 8081
+  publicHost: proof-gate.insights.serverpod.space
+  publicPort: 443
+  publicScheme: https
+
+# The web server is what serves the dashboard and the `/api/**` routes.
+webServer:
+  port: 8082
+  publicHost: proof-gate.serverpod.space
+  publicPort: 443
+  publicScheme: https
+
+maxRequestSize: 524288
+
+sessionLogs:
+  consoleEnabled: true
+  consoleLogFormat: json

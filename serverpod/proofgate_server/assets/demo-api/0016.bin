@@ -1,0 +1,653 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ProofGate (demo sample)",
+          "informationUri": "https://github.com/proofgate",
+          "rules": [
+            {
+              "id": "cmd-exec",
+              "name": "cmd-exec",
+              "shortDescription": {
+                "text": "Command injection in POST /api/admin/ping"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-78"
+                ]
+              }
+            },
+            {
+              "id": "auth",
+              "name": "auth",
+              "shortDescription": {
+                "text": "Unauthenticated GET /api/files/download"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-306"
+                ]
+              }
+            },
+            {
+              "id": "path-traversal",
+              "name": "path-traversal",
+              "shortDescription": {
+                "text": "Path traversal in GET /api/files/download"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-22"
+                ]
+              }
+            },
+            {
+              "id": "ssrf",
+              "name": "ssrf",
+              "shortDescription": {
+                "text": "SSRF in POST /api/files/fetch"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-918"
+                ]
+              }
+            },
+            {
+              "id": "nosqli",
+              "name": "nosqli",
+              "shortDescription": {
+                "text": "NoSQL injection in GET /api/search"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-943"
+                ]
+              }
+            },
+            {
+              "id": "sqli",
+              "name": "sqli",
+              "shortDescription": {
+                "text": "SQL injection in GET /api/users/:id"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-89"
+                ]
+              }
+            },
+            {
+              "id": "idor",
+              "name": "idor",
+              "shortDescription": {
+                "text": "IDOR risk in GET /api/orders/mine/:id"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-639"
+                ]
+              }
+            },
+            {
+              "id": "redirect",
+              "name": "redirect",
+              "shortDescription": {
+                "text": "Open redirect in GET /api/files/go"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-601"
+                ]
+              }
+            },
+            {
+              "id": "config",
+              "name": "config",
+              "shortDescription": {
+                "text": "Permissive CORS with credentials (src/security-config.js:6)"
+              },
+              "properties": {
+                "tags": [
+                  "CWE-942"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "cmd-exec",
+          "level": "error",
+          "message": {
+            "text": "Command injection in POST /api/admin/ping"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/admin.js"
+                },
+                "region": {
+                  "startLine": 8,
+                  "endLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-78:e375154798f2",
+            "proofgateAstHash": "7fd29e4a9fa1f4fbe9448fa61fe0622d9ea23cac2ee0c4a430bee5f783518e5d"
+          },
+          "properties": {
+            "cwe": "CWE-78",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.9,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated GET /api/files/download"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/files.js"
+                },
+                "region": {
+                  "startLine": 11,
+                  "endLine": 14
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:d15fbaedc2fe",
+            "proofgateAstHash": "223ee197ccd483d71454dcceaefc77a3c393bca20bdd195a830f82d4a3fbe862"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "path-traversal",
+          "level": "error",
+          "message": {
+            "text": "Path traversal in GET /api/files/download"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/files.js"
+                },
+                "region": {
+                  "startLine": 13,
+                  "endLine": 13
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-22:e7c3de9318e5",
+            "proofgateAstHash": "223ee197ccd483d71454dcceaefc77a3c393bca20bdd195a830f82d4a3fbe862"
+          },
+          "properties": {
+            "cwe": "CWE-22",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated POST /api/files/fetch"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/files.js"
+                },
+                "region": {
+                  "startLine": 23,
+                  "endLine": 26
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:314b4a3b7514",
+            "proofgateAstHash": "fa22d4b8ee6fb63747de09329db1ca7f66ae7d9ed435aa17bdf3d93b3b471b6d"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "ssrf",
+          "level": "error",
+          "message": {
+            "text": "SSRF in POST /api/files/fetch"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/files.js"
+                },
+                "region": {
+                  "startLine": 24,
+                  "endLine": 24
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-918:d990273eb07b",
+            "proofgateAstHash": "fa22d4b8ee6fb63747de09329db1ca7f66ae7d9ed435aa17bdf3d93b3b471b6d"
+          },
+          "properties": {
+            "cwe": "CWE-918",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.3,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated GET /api/files/go"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/files.js"
+                },
+                "region": {
+                  "startLine": 39,
+                  "endLine": 39
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:22dc7c1c8dd7",
+            "proofgateAstHash": "d65097844860ce63085b13693eca7df5341b7e924961f7b964e47bec52a340f8"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated GET /api/search"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/search.js"
+                },
+                "region": {
+                  "startLine": 12,
+                  "endLine": 15
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:2dd221e8379a",
+            "proofgateAstHash": "c177f74a9aa33d73ee08aaf1b223bd3d121317e5324a96ab530e04e8207debcd"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "nosqli",
+          "level": "error",
+          "message": {
+            "text": "NoSQL injection in GET /api/search"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/search.js"
+                },
+                "region": {
+                  "startLine": 13,
+                  "endLine": 13
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-943:a69aca12c34e",
+            "proofgateAstHash": "c177f74a9aa33d73ee08aaf1b223bd3d121317e5324a96ab530e04e8207debcd"
+          },
+          "properties": {
+            "cwe": "CWE-943",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated GET /api/users/:id"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/users.js"
+                },
+                "region": {
+                  "startLine": 8,
+                  "endLine": 11
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:23364219f692",
+            "proofgateAstHash": "93edfc6cf42fa1ca200b8316b225f0187b14a185a8d80c3fcb89dd9bc51897a1"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.1,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "sqli",
+          "level": "error",
+          "message": {
+            "text": "SQL injection in GET /api/users/:id"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/users.js"
+                },
+                "region": {
+                  "startLine": 9,
+                  "endLine": 9
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-89:a9018c704453",
+            "proofgateAstHash": "93edfc6cf42fa1ca200b8316b225f0187b14a185a8d80c3fcb89dd9bc51897a1"
+          },
+          "properties": {
+            "cwe": "CWE-89",
+            "severity": "CRITICAL",
+            "gateAction": "BLOCK",
+            "cvssScore": 9.8,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "sqli",
+          "level": "error",
+          "message": {
+            "text": "SQL injection in GET /api/reports/reports"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/db.js"
+                },
+                "region": {
+                  "startLine": 7,
+                  "endLine": 7
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-89:b49553ddf918",
+            "proofgateAstHash": "be9a37922a8bb0a73267408f4542b9d55495228d2c65384823306eaadb0b7605"
+          },
+          "properties": {
+            "cwe": "CWE-89",
+            "severity": "HIGH",
+            "gateAction": "BLOCK",
+            "cvssScore": 8.8,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "idor",
+          "level": "error",
+          "message": {
+            "text": "IDOR risk in GET /api/orders/mine/:id"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/orders.js"
+                },
+                "region": {
+                  "startLine": 19,
+                  "endLine": 19
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-639:a2d8aed3bfb1",
+            "proofgateAstHash": "87f5f3228844d29b5e43f7f6c8054034bf1481b649132a9eb486c8771b9e46eb"
+          },
+          "properties": {
+            "cwe": "CWE-639",
+            "severity": "HIGH",
+            "gateAction": "WARN",
+            "cvssScore": 8.1,
+            "status": "needs_human_review"
+          }
+        },
+        {
+          "ruleId": "nosqli",
+          "level": "error",
+          "message": {
+            "text": "NoSQL injection in GET /api/orders/scoped/:id"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/orders.js"
+                },
+                "region": {
+                  "startLine": 25,
+                  "endLine": 25
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-943:10a9e8e53766",
+            "proofgateAstHash": "4df0c965de774090f2abe58ab130938c286b004133e1a574c46712f8216eff0c"
+          },
+          "properties": {
+            "cwe": "CWE-943",
+            "severity": "HIGH",
+            "gateAction": "WARN",
+            "cvssScore": 8.1,
+            "status": "needs_human_review"
+          }
+        },
+        {
+          "ruleId": "auth",
+          "level": "warning",
+          "message": {
+            "text": "Unauthenticated POST /api/files/fetch-safe"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/files.js"
+                },
+                "region": {
+                  "startLine": 29,
+                  "endLine": 36
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-306:e790e6cdf876",
+            "proofgateAstHash": "999a406bf6bf9f1d1d9ce94eae9faa3902ad6bd2dce3fe3f88d9e5e4802efa0d"
+          },
+          "properties": {
+            "cwe": "CWE-306",
+            "severity": "MEDIUM",
+            "gateAction": "WARN",
+            "cvssScore": 6.5,
+            "status": "needs_human_review"
+          }
+        },
+        {
+          "ruleId": "redirect",
+          "level": "warning",
+          "message": {
+            "text": "Open redirect in GET /api/files/go"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/routes/files.js"
+                },
+                "region": {
+                  "startLine": 39,
+                  "endLine": 39
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-601:c619ba9f6eae",
+            "proofgateAstHash": "d65097844860ce63085b13693eca7df5341b7e924961f7b964e47bec52a340f8"
+          },
+          "properties": {
+            "cwe": "CWE-601",
+            "severity": "MEDIUM",
+            "gateAction": "WARN",
+            "cvssScore": 5.4,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "config",
+          "level": "warning",
+          "message": {
+            "text": "Permissive CORS with credentials (src/security-config.js:6)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/security-config.js"
+                },
+                "region": {
+                  "startLine": 6,
+                  "endLine": 6
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-942:0df91474a7f5",
+            "proofgateAstHash": "518c87a249064f0284a5a4d583e32fac8c6fdd6196c2611282ca3eb3920bc041"
+          },
+          "properties": {
+            "cwe": "CWE-942",
+            "severity": "MEDIUM",
+            "gateAction": "WARN",
+            "cvssScore": 6.5,
+            "status": "pre_existing_relevant"
+          }
+        },
+        {
+          "ruleId": "config",
+          "level": "warning",
+          "message": {
+            "text": "Session cookie without secure flags (src/security-config.js:10)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/security-config.js"
+                },
+                "region": {
+                  "startLine": 10,
+                  "endLine": 10
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "proofgateFindingId": "CWE-614:a3fa375ba1ef",
+            "proofgateAstHash": "b4f7ef7f4f48fd9ddbcd10a6722b328f6cdd77baf1e78cb0dcce99a07638b1b1"
+          },
+          "properties": {
+            "cwe": "CWE-614",
+            "severity": "MEDIUM",
+            "gateAction": "WARN",
+            "cvssScore": 6.5,
+            "status": "pre_existing_relevant"
+          }
+        }
+      ]
+    }
+  ]
+}
