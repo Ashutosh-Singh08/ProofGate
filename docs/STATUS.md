@@ -668,13 +668,19 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   (three cards say "not measured"); demo scans/findings come from real `@proofgate/core` runs on
   throw-away git copies of `benchmarks/fixtures/*`; demo decisions and the two verification jobs are
   hand-written and labelled as samples in the UI.
-- **Loading screen** (`src/app/loading.tsx` + `src/components/LoadingScreen.tsx`): the supplied
-  shield artwork as `public/proofgate-mark.png` (400×477, the paper background cut out, navy half,
-  teal half, green check), scaling in, floating slowly above the name and an indeterminate bar. It
-  is a `role="status"` block, the bar is `aria-hidden`, and `prefers-reduced-motion` shows the
-  finished mark without motion. In dark mode the mark gets a light rim, because its navy half is
-  almost the dark page colour. `/loading` (`src/app/loading/page.tsx`) shows the same screen on its
-  own, so it can be opened at any time.
+- **Loading screen** (`src/app/loading.tsx` + `src/components/LoadingScreen.tsx`): a full-screen
+  overlay that assembles the supplied shield artwork. `public/proofgate-mark.png` (400×477, the
+  paper background cut out) is the source; `public/proofgate-band.png` and
+  `public/proofgate-check.png` are that image split into layers (band 68,658 opaque pixels, check
+  12,283, the check region 198×160 at x=104, y=159), and the two layers together are the original
+  pixel for pixel. Over `--pg-load-duration` (2 s) the two halves of the band slide in from the
+  sides and snap on the gap, the mark settles with a small squash, the green check pops in and six
+  "click" strokes flash around it; the name rises, a track fills to 90 % (never full: the page is
+  not ready) and shimmers while the wait goes on, and the mark floats slowly. It is a
+  `role="status"` block, the artwork and the track are decorative, and `prefers-reduced-motion`
+  shows the finished screen without motion. In dark mode the mark gets a light rim, because its
+  navy half is almost the dark page colour. `/loading` (`src/app/loading/page.tsx`) shows the same
+  screen on its own, so it can be opened at any time.
 
 ### Verified
 
@@ -690,8 +696,13 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
 - Accessibility basics are in the markup (tablist/tabpanel with arrow keys, focusable attack-path
   steps, detail panel).
 - The loading screen was rendered in headless Chrome in light, dark and reduced-motion modes from
-  the production build, both on `/loading` and while `/dashboard` was waiting on a deliberately slow
-  API; the streamed HTML of `/dashboard` carries the loading markup before the page resolves.
+  the production build on `/loading`, and the entrance was recorded as screencast frames (53 frames
+  over 2.6 s: halves closed at ~0.9 s, check and click marks at ~1.2–1.4 s, label at ~1.8 s). The
+  streamed HTML of `/dashboard` carries the loading markup before the page resolves.
+- Demo mode was walked end to end on the production build: `/`, `/login`, `/dashboard`,
+  `/dashboard/memory` and `/dashboard/trends` all returned 200 and rendered the committed sample
+  data with its banner. The 30-day "scans per day" chart now fits the card at 1280 px (it used to
+  need a horizontal scroll, so the bars with data were off-screen).
 
 ### Not verified
 
