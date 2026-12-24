@@ -872,3 +872,159 @@ h4 {
 .pg-login {
   max-width: 45rem;
 }
+
+/* --------------------------------------------------------------- loading */
+
+.pg-logo {
+  /* The mark takes the page colours: the text colour for the dark half, the
+     accent for the other one and the "pass" green for the check. */
+  --pg-logo-left: var(--fg);
+  --pg-logo-right: var(--accent);
+  --pg-logo-check: var(--ok);
+  display: block;
+  width: 6rem;
+  height: auto;
+  overflow: visible;
+  animation: pg-logo-float 3.4s ease-in-out 1.5s infinite;
+}
+
+@media (prefers-color-scheme: dark) {
+  /* A near-black half would disappear on a dark page. */
+  .pg-logo {
+    --pg-logo-left: #5b6b85;
+  }
+}
+
+.pg-logo--hero {
+  width: 8.5rem;
+}
+
+.pg-logo__shape--left {
+  fill: var(--pg-logo-left);
+}
+
+.pg-logo__shape--right {
+  fill: var(--pg-logo-right);
+}
+
+.pg-logo__check {
+  fill: none;
+  stroke: var(--pg-logo-check);
+  stroke-linejoin: miter;
+  stroke-linecap: butt;
+  /* `pathLength="1"` on the element: one unit is the whole stroke. */
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: pg-logo-draw 0.7s ease-out 0.45s forwards;
+}
+
+.pg-logo__half--left {
+  animation: pg-logo-enter-left 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.pg-logo__half--right {
+  animation: pg-logo-enter-right 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.pg-load {
+  min-height: 55vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 3rem 1.25rem;
+  text-align: center;
+}
+
+.pg-load__word {
+  margin: 0.25rem 0 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.pg-load__label {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+.pg-load__bar {
+  display: block;
+  width: min(14rem, 60vw);
+  height: 0.35rem;
+  margin-top: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft);
+  overflow: hidden;
+}
+
+.pg-load__bar-fill {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: pg-load-slide 1.3s ease-in-out infinite;
+}
+
+@keyframes pg-logo-enter-left {
+  from {
+    transform: translateX(-16px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes pg-logo-enter-right {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes pg-logo-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes pg-logo-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes pg-load-slide {
+  from {
+    transform: translateX(-105%);
+  }
+  to {
+    transform: translateX(275%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-logo,
+  .pg-logo__half,
+  .pg-logo__check,
+  .pg-load__bar-fill {
+    animation: none;
+  }
+
+  .pg-logo__check {
+    stroke-dashoffset: 0;
+  }
+}
