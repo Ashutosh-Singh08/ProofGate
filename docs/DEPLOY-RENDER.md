@@ -106,11 +106,14 @@ Check the logs: `migrations up to date`, then `proofgate-server listening`.
 ```bash
 cd serverpod/proofgate_server
 serverpod cloud variable set PROOFGATE_API_URL https://proofgate-api.onrender.com
-serverpod cloud deploy --non-interactive --yes
+serverpod cloud deploy --restart --non-interactive --yes
 ```
 
 The Dart server then reports `"mode":"gateway"` and serves `assets/web-live`,
-the export whose pages read the API in the browser. No asset rebuild is needed.
+the export whose pages read the API in the browser. No asset rebuild is needed —
+and a restart is enough, because both exports are already uploaded. To go back to
+the sample data: `serverpod cloud variable unset PROOFGATE_API_URL --yes`, then
+another `--restart`.
 
 ## 5. Verify
 
@@ -138,9 +141,11 @@ its progress from the API.
 - **Both halves can be asleep.** The Serverpod project scales to zero and a free
   Render service spins down, so the first request after a pause is slow.
 - **Cloud's edge replaces 5xx bodies.** A gateway `502` from the front door
-  comes back as Serverpod's own HTML error page.
+  comes back as Serverpod's own HTML error page (measured: `502 text/html`,
+  2,275 bytes).
 - **Unverified here.** The image was never built or run on Render from this
   environment, no GitHub App was created, and no real PR was scanned end to end.
   What *was* verified is the front-door half: the live export, the gateway, the
-  OAuth redirect chain, cookies, mutations and SSE against a stand-in API — see
+  OAuth redirect chain, cookies, mutations and SSE against a stand-in API — once
+  on the public deployment itself, through a temporary tunnel — see
   `docs/DEPLOY-SERVERPOD.md`.

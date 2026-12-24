@@ -887,14 +887,15 @@ same-origin proxy; without it a static page has no server to read the session co
 
 ### Verified
 
-- Deployment `0e867e71-6a55-4121-934d-02026b430cbf`: upload 930 kB, Cloud build 141 s, rollout 108 s,
-  all successful.
+- Deployment of `68b1d4d0` (the first one shipping both exports): upload 1.8 MB, Cloud build 152 s,
+  rollout 132.2 s, all successful. The deployment before it — `0e867e71-6a55-4121-934d-02026b430cbf`,
+  demo only — was upload 930 kB, Cloud build 141 s, rollout 108 s.
 - Live (demo mode): `/`, `/dashboard`, `/dashboard/memory`, `/dashboard/trends`, `/loading` and
   `/login` all answer `200`; `/healthz` answers
   `{"ok":true,"service":"proofgate-serverpod","mode":"demo","site":"demo","demoAnswers":20,"siteFiles":47}`;
   `/api/gate-proxy/api/scans` answers `200 application/json` (835 bytes) and
   `/api/gate-proxy/api/scans/scan-demo-1/sarif` answers `200 application/sarif+json` (20,030 bytes);
-  `/nope` answers the export's `404.html`.
+  a mutation answers `403`; `/nope` answers the export's `404.html`.
 - A headless Chrome run against the live site (home → link click to the dashboard → select the second
   scan → memory, trends, login, loading) made 115 requests with one proxy call
   (`200 /api/gate-proxy/api/scans/scan-demo-2`), no failed status, no network failure and no console
@@ -906,6 +907,18 @@ same-origin proxy; without it a static page has no server to read the session co
   selected a second scan, revoked a decision (`PATCH`, "Decision … is now revoked"), read trends (30
   day bars, 10 CWE rows, 3 SARIF links) and ran a verification whose stream rendered four progress
   events — 133 requests, no failed status, no console error.
+- **Live mode on the public deployment** (the switch itself): `PROOFGATE_API_URL` was pointed at a
+  temporary tunnel in front of the same stand-in API and the project restarted; `/healthz` answered
+  `{"mode":"gateway","site":"live","siteFiles":47}`, and a headless Chrome run against
+  `https://proof-gate.serverpod.space` signed in through the redirect chain, listed 3 scans, selected
+  the second, revoked a decision (`PATCH` `200`, "Decision decision-demo-active is now revoked."),
+  read trends (30 day bars, 10 CWE rows, 3 SARIF links) and ran a verification whose stream rendered
+  all four progress events — 134 requests, no failed status, no console error. With the upstream
+  stopped, `/api/gate-proxy/api/health` answered `502 text/html` (2,275 bytes, Serverpod's page). The
+  tunnel coalesced the four events into one delivery, so incremental streaming through Cloud's edge is
+  still unproven; locally the gateway delivers them as four chunks (273 / 373 / 622 / 917 ms). The
+  variable was then unset and the project restarted (deployment
+  `c964f096-febc-476a-9826-78291f23be23`), which restored demo mode with identical measurements.
 - Demo mode was re-checked in the same build: all pages `200`, proxy `200`, mutation `403`, `/nope`
   `404`.
 - Locally (`dart run bin/main.dart`, port 8082): mutations answer `403` with the demo API's read-only
@@ -931,11 +944,12 @@ same-origin proxy; without it a static page has no server to read the session co
 
 - **Sample data until an API is configured.** The real ProofGate API is not deployed anywhere public
   yet, so the live site shows the committed demo fixtures and refuses every mutation with `403`.
-  Gateway mode was exercised locally against a stand-in API only, never against a public API; the
-  Render blueprint (`render.yaml`) was written but never applied.
+  Gateway mode was exercised against a stand-in API only — locally and once on the public deployment
+  through a temporary tunnel — never against the real API; the Render blueprint (`render.yaml`) was
+  written but never applied.
 - **Cloud's edge replaces 5xx bodies.** `/api/health` returns the Dart JSON locally, but live it
-  returns Serverpod's own `503 Service Unavailable` HTML page (2,269 bytes); a gateway `502` will be
-  replaced the same way.
+  returns Serverpod's own `503 Service Unavailable` HTML page (2,269 bytes); a gateway `502` comes back
+  the same way (measured: `502 text/html`, 2,275 bytes).
 - **Webhooks are not proxied** — only `/api/**` is forwarded, so the GitHub App webhook has to point
   at the API host.
 - **Starter plan.** Compute small — 256 MB, 0–1 podlets, scale to zero, so the first request after an

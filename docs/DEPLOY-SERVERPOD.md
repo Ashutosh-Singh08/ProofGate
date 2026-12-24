@@ -104,11 +104,12 @@ and opts the generated protocol files back in.
 
 ```bash
 serverpod cloud variable set PROOFGATE_API_URL https://proofgate-api.onrender.com
-serverpod cloud deploy --non-interactive --yes
+serverpod cloud deploy --restart --non-interactive --yes   # a restart is enough; the assets are already uploaded
 ```
 
-`/healthz` then reports `"mode":"gateway","site":"live"`. Unset the variable to
-go back to the sample data.
+`/healthz` then reports `"mode":"gateway","site":"live"`. Go back to the sample
+data with `serverpod cloud variable unset PROOFGATE_API_URL --yes` (the prompt
+needs `--yes` when there is no terminal) and another `--restart`.
 
 ### Run it locally
 
@@ -138,8 +139,10 @@ host:
 
 ## Measured
 
-Deployment `0e867e71-6a55-4121-934d-02026b430cbf`: upload 930 kB, Cloud build
-141 s, rollout 108 s, all successful.
+Deployment of `68b1d4d0` (the first one that shipped both exports): upload
+1.8 MB, Cloud build 152 s, rollout 132.2 s, all successful. The deployment
+before it — `0e867e71-6a55-4121-934d-02026b430cbf`, demo only — was upload
+930 kB, Cloud build 141 s, rollout 108 s.
 
 **Live, demo mode** (what is deployed now):
 
@@ -175,16 +178,51 @@ Postgres and Redis, which are not available in this environment):
 - Demo mode was re-checked in the same build: all pages `200`, proxy `200`,
   mutation `403`, `/nope` `404`.
 
+**Live mode on the public deployment** (the switch itself, exercised end to end on
+`https://proof-gate.serverpod.space`): `PROOFGATE_API_URL` was set to a temporary
+Cloudflare tunnel in front of the same stand-in API, the project was restarted,
+and `/healthz` answered `{"mode":"gateway","site":"live","demoAnswers":20,"siteFiles":47}`
+— the Cloud variable reaches the Dart process and the second export is served.
+Then, in headless Chrome against the public URL:
+
+- sign-in page → `/api/auth/github/login` → callback → `/dashboard` with 3 scans
+  and findings;
+- select the second scan (`200 /api/gate-proxy/api/scans/scan-demo-2`);
+- revoke a decision — `PATCH /api/gate-proxy/api/decisions/decision-demo-active`
+  answered `200` and the UI reported "Decision decision-demo-active is now revoked.";
+- trends: 30 day bars, 10 CWE rows, 3 SARIF links;
+- start a verification (`202`), the stream rendered all four progress events
+  (queued 5 % → exploit 35 % → verify 80 % → done 100 %) and the job was read.
+  134 requests, no failed status, no console error; the only network failure was
+  `net::ERR_ABORTED` on the event stream, which is the client closing it after
+  the terminal event.
+
+The test tunnel coalesced the four events into a single delivery, so *incremental*
+streaming through Cloud's edge is still unproven — what is proven is that a
+`text/event-stream` answer survives the front door intact (`chunked`,
+`x-accel-buffering: no`). Locally the same gateway delivers the four events as
+four separate chunks (273 / 373 / 622 / 917 ms).
+
+With the upstream stopped, `/api/gate-proxy/api/health` answered `502 text/html`,
+2,275 bytes — Serverpod's own error page, not the gateway's JSON (see limits).
+
+Afterwards the variable was unset and the project restarted
+(deployment `c964f096-febc-476a-9826-78291f23be23`): `/healthz` reports
+`"mode":"demo","site":"demo"` again and every measurement in the table above was
+repeated with the same result, including `403` on a mutation.
+
 ## Limits — what this deployment is not
 
 - **It shows sample data until an API is configured.** The real ProofGate API is
   not deployed anywhere public yet, so the live site serves the committed demo
   fixtures with a visible banner and refuses every mutation with `403` rather
-  than faking success. Gateway mode was exercised locally against a stand-in API
-  only — never against a public API.
+  than faking success. Gateway mode was exercised against a stand-in API only —
+  locally, and once on the public deployment through a temporary tunnel — never
+  against the real API.
 - **Cloud's edge replaces 5xx bodies.** `/api/health` returns the Dart JSON
   locally, but live it returns Serverpod's own `503 Service Unavailable` HTML
-  page (2,269 bytes). A gateway `502` will be replaced the same way.
+  page (2,269 bytes); a gateway `502` comes back the same way (measured:
+  `502 text/html`, 2,275 bytes).
 - **Webhooks are not proxied.** Only `/api/**` is forwarded; point the GitHub App
   webhook at the API host directly.
 - **Starter plan, scale to zero.** Compute is small — 256 MB, 0–1 podlets — and
