@@ -22,7 +22,8 @@ type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function handle(req: NextRequest, context: RouteContext): Promise<Response> {
   const { path } = await context.params;
-  const apiPath = apiPathFromSegments(path);
+  // The catch-all sits under `/api`, so its segments are relative to it.
+  const apiPath = `/api${apiPathFromSegments(path)}`;
 
   if (isDemoEnabled()) {
     return errorBody(
