@@ -934,6 +934,13 @@ are in `docs/DEPLOY-CONSOLE.md`. The page asks for the generated `PROOFGATE_CONS
   scan a folder they uploaded or a public repository they asked to clone, and only while their
   session is open (see the hosted-mode paragraph above).
 - The service is on the free plan: it sleeps after 15 idle minutes and its disk is ephemeral.
+- **The front page is the console:** `PROOFGATE_CONSOLE_URL` on the Vercel project makes
+  `https://proofgate-pi.vercel.app/` answer `307` with
+  `location: https://proofgate-console-ashutosh-4vkj.onrender.com/`
+  (`packages/web/src/middleware.ts`, 5 tests). `/?home`, `/dashboard` and `/login` still answer
+  `200`, `/api/health` still forwards to the API and `/api/gate-proxy/api/repos` still answers the
+  API's `401`; an unknown path answers `404`. Unset the variable to bring the landing page back
+  (`docs/DEPLOY-VERCEL.md`).
 
 ### Verified
 
@@ -1068,7 +1075,7 @@ them in parallel made Vitest workers die on Windows, and a failure now names its
 | lsp | `pnpm --filter @proofgate/lsp run test` | 50 |
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 140 |
-| web | `pnpm --filter @proofgate/web run test` | 101 |
+| web | `pnpm --filter @proofgate/web run test` | 106 |
 | console | `pnpm --filter @proofgate/console run test` | 168 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 

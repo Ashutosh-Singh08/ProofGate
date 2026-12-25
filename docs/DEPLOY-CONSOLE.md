@@ -91,12 +91,17 @@ arrives with `X-Forwarded-Proto: https` (Render sends it).
 
 ## Point the website at it
 
-The console is a whole site on its own: it serves the page, the script and the
-stylesheet and answers its own `/api/**`. To make it *the* website, point the
-domain at the service (Render → **Settings** → **Custom Domains**) or replace
-the project that currently serves the domain with this service. The Vercel app
-in `docs/DEPLOY-VERCEL.md` is a different front end (marketing pages, sign-in
-and the dashboard over the Render API); it is not needed to use the console.
+Done on the Vercel site: with `PROOFGATE_CONSOLE_URL` set on the project,
+`https://proofgate-pi.vercel.app/` answers `307` and sends the visitor here.
+`packages/web/src/middleware.ts` holds it — only `/` is redirected, so
+`/dashboard`, `/login` and the `/api/**` forward are untouched, and the landing
+page stays reachable at `/?home`. Unset the variable and the landing page comes
+back. See `docs/DEPLOY-VERCEL.md`.
+
+The console is also a whole site on its own: it serves the page, the script and
+the stylesheet and answers its own `/api/**`. To serve it from your own domain,
+add the domain to the Render service (**Settings** → **Custom Domains**) instead
+of redirecting to the `onrender.com` host.
 
 ## Limits
 

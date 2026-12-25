@@ -4,6 +4,13 @@ The public site: <https://proofgate-pi.vercel.app> — Vercel project `proofgate
 (scope `ashutosh-singh08s-projects`), root directory `packages/web`, framework
 Next.js. The API it talks to is on Render: `docs/DEPLOY-RENDER.md`.
 
+**The front page is the console.** With `PROOFGATE_CONSOLE_URL` set, `/` answers
+`307` and sends the visitor to the hosted console
+(<https://proofgate-console-ashutosh-4vkj.onrender.com>,
+`docs/DEPLOY-CONSOLE.md`). Everything else is unchanged: `/dashboard`, `/login`
+and the `/api/**` forward behave exactly as before, and the landing page is still
+reachable at `/?home`. Unset the variable and the landing page comes back.
+
 ## Why the app is deployed as a server, not as a static export
 
 The dashboard and the API must share an origin. The `pg_session` cookie is
@@ -36,7 +43,12 @@ state cookie and the session cookie belong to the Vercel host.
 | Key | Value |
 | --- | --- |
 | `PROOFGATE_API_URL` | `https://proofgate-api-ashutosh-qsen.onrender.com` |
+| `PROOFGATE_CONSOLE_URL` | `https://proofgate-console-ashutosh-4vkj.onrender.com` — the front page redirects here; unset to serve the landing page again |
 | `PROOFGATE_DEMO` | unset (set to `1` only to serve the committed sample data) |
+
+`PROOFGATE_CONSOLE_URL` is a plain **Config** variable, not a Vercel Secret: the
+redirect lives in `src/middleware.ts`, which is built with the app, and a Secret
+is not available at build time.
 
 ## Deploy
 
@@ -61,8 +73,10 @@ To let pushes deploy automatically, connect the repository in the dashboard
 
 ## Verified
 
-- `/`, `/dashboard`, `/dashboard/memory`, `/dashboard/trends`, `/login` answer
-  `200`; an unknown path answers `404`.
+- `/` answers `307` with `location: https://proofgate-console-ashutosh-4vkj.onrender.com/`;
+  `/?home`, `/dashboard`, `/login` answer `200`; an unknown path answers `404`.
+  (Before the redirect, `/`, `/dashboard`, `/dashboard/memory`,
+  `/dashboard/trends` and `/login` all answered `200`.)
 - `/api/health` is forwarded and answers the API's
   `{"ok":true,"db":"up","redis":"up","version":"0.1.0"}`.
 - `/api/gate-proxy/api/repos` without a session answers the API's
@@ -81,3 +95,8 @@ To let pushes deploy automatically, connect the repository in the dashboard
 - **Deployment protection.** The project reports `vercel_authentication` in its
   deployment settings; the production alias answered `200` without a login in
   every check made here.
+- **The console sleeps too.** The front page now redirects to a Render free
+  service, so the first visitor after 15 idle minutes waits a few seconds for it
+  to wake up (`docs/DEPLOY-CONSOLE.md`).
+- **The project is not connected to Git**, so a change to the redirect is a
+  `vercel deploy --prod --yes` from the repository root, not a push.
