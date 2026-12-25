@@ -965,7 +965,9 @@ are in `docs/DEPLOY-CONSOLE.md`. The page asks for the generated `PROOFGATE_CONS
 
 **Live:** <https://proof-gate.serverpod.space/> — Serverpod Cloud project `proof-gate`, region Europe.
 The procedures are in `docs/DEPLOY-SERVERPOD.md` (front door) and `docs/DEPLOY-RENDER.md` (the Node
-API behind it).
+API behind it). `GET /console` on this deployment answers `302` to the hosted console
+(`PROOFGATE_CONSOLE_URL`); the console itself cannot run here — Cloud runs Dart and the console is a
+Node server.
 
 Serverpod Cloud runs Dart and ProofGate is TypeScript, so the deployed server
 (`serverpod/proofgate_server`) is the public front door rather than the gate. It serves one of two

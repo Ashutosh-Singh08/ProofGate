@@ -16,10 +16,19 @@ analysis engine, clones with `git` and writes uploads to a temporary directory
 `PROOFGATE_CONSOLE_URL` set, `GET /console` answers `302` to the hosted console
 (`lib/src/web/console_route.dart`), and without it the route answers `404` and
 says that no console is configured. `/` and every other path are untouched.
-Verified locally (`dart run bin/main.dart`): `/console` → `302
-https://proofgate-console-ashutosh-4vkj.onrender.com`, `/` and `/dashboard` →
-`200`, `/healthz` unchanged. **Not deployed to Cloud yet** — the Serverpod CLI
-needs Flutter on the `PATH`, which this environment does not have.
+Deployed: `PROOFGATE_CONSOLE_URL=https://proofgate-console-ashutosh-4vkj.onrender.com`
+is set on the project (`serverpod cloud variable set …`), and the deployment of
+`033eb0f3` went live — upload 6.1 s, Cloud build 132.3 s, rollout 128.1 s, all
+successful.
+
+| Request | Answer |
+| --- | --- |
+| `/console` | `302` with `location: https://proofgate-console-ashutosh-4vkj.onrender.com` |
+| `/` , `/dashboard` | `200 text/html` (the sample-data site, unchanged) |
+| `/healthz` | `200 {"ok":true,"service":"proofgate-serverpod","mode":"demo","site":"demo","demoAnswers":20,"siteFiles":47}` |
+
+The Serverpod CLI checks for Flutter before every command, so a deploy needs it
+on the `PATH` (`serverpod setup` installs one); the console itself does not.
 
 This is the deployment the hackathon asks for. It is a real Serverpod Cloud
 deployment built from this repository, not a screenshot or a mock. The Node half
