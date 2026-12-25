@@ -9,6 +9,18 @@
 > set, but the OAuth callback of the GitHub App points at the Vercel app, so
 > sign-in works there, not here.
 
+**The console cannot run here.** Serverpod Cloud hosts Serverpod (Dart) apps
+built from the project; the console is a Node server that runs the TypeScript
+analysis engine, clones with `git` and writes uploads to a temporary directory
+(`docs/DEPLOY-CONSOLE.md`). What this deployment can do is point at it: with
+`PROOFGATE_CONSOLE_URL` set, `GET /console` answers `302` to the hosted console
+(`lib/src/web/console_route.dart`), and without it the route answers `404` and
+says that no console is configured. `/` and every other path are untouched.
+Verified locally (`dart run bin/main.dart`): `/console` → `302
+https://proofgate-console-ashutosh-4vkj.onrender.com`, `/` and `/dashboard` →
+`200`, `/healthz` unchanged. **Not deployed to Cloud yet** — the Serverpod CLI
+needs Flutter on the `PATH`, which this environment does not have.
+
 This is the deployment the hackathon asks for. It is a real Serverpod Cloud
 deployment built from this repository, not a screenshot or a mock. The Node half
 of the deployment (the real API) lives on Render: `docs/DEPLOY-RENDER.md`.
