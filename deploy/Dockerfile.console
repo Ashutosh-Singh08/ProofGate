@@ -48,6 +48,7 @@ COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
 COPY packages/core/src ./packages/core/src
 COPY packages/console/package.json packages/console/tsconfig.json ./packages/console/
 COPY packages/console/src ./packages/console/src
+COPY packages/console/public ./packages/console/public
 RUN pnpm exec tsc -b packages/types packages/core packages/console \
  && test -f packages/console/dist/bin.js
 
