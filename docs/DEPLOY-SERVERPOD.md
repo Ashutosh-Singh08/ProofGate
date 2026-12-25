@@ -2,6 +2,13 @@
 
 **Live:** <https://proof-gate.serverpod.space/> — Serverpod Cloud project `proof-gate`, region Europe.
 
+> The deployment that serves the *real* API is Vercel + Render
+> (<https://proofgate-pi.vercel.app>, `docs/DEPLOY-VERCEL.md` and
+> `docs/DEPLOY-RENDER.md`). This Serverpod front door still serves the committed
+> sample data: it can forward `/api/**` to an API when `PROOFGATE_API_URL` is
+> set, but the OAuth callback of the GitHub App points at the Vercel app, so
+> sign-in works there, not here.
+
 This is the deployment the hackathon asks for. It is a real Serverpod Cloud
 deployment built from this repository, not a screenshot or a mock. The Node half
 of the deployment (the real API) lives on Render: `docs/DEPLOY-RENDER.md`.

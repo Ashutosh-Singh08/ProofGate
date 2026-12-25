@@ -860,7 +860,55 @@ Docker verification is roughly 4–7× slower: container start (≈3.5–4 s) pl
   older than the 10-minute TTL can be reaped.
 - The images are not slim in absolute terms (bookworm-slim base).
 
-## Serverpod Cloud deployment ✅
+## Deployment: Vercel front end + Render API ✅
+
+**Live:** <https://proofgate-pi.vercel.app> (Vercel project `proofgate`, root directory
+`packages/web`) — the real ProofGate API behind it on Render:
+<https://proofgate-api-ashutosh-qsen.onrender.com>. The procedures are in
+`docs/DEPLOY-VERCEL.md` and `docs/DEPLOY-RENDER.md`.
+
+Serverpod Cloud can only run Dart, so the Node half of ProofGate had nowhere to run on it. This
+deployment is the same application as local development: the Next.js app (server-rendered pages,
+client components and the same-origin API proxy) on Vercel, and the Fastify API with Postgres, Redis
+and the workers on Render.
+
+- The Vercel app forwards `/api/**` to `PROOFGATE_API_URL` — `/api/gate-proxy/**` for the dashboard's
+  client components, everything else (sign-in, OAuth callback, logout) through a new catch-all route
+  `src/app/api/[...path]/route.ts`. Both share `src/lib/api-forward.ts`, which returns upstream
+  redirects instead of following them, forwards `location` / `www-authenticate` / `retry-after` /
+  `content-disposition`, streams `text/event-stream` bodies and drops a `Domain=` attribute from
+  `Set-Cookie`, so the session cookie belongs to the Vercel host and the server-rendered pages read
+  it. The login page links to the same-origin `/api/auth/github/login`.
+- The Render blueprint (`render.yaml`) runs the API on the **free** plans — this account has no
+  payment method — and was applied with the Render CLI (`render blueprints create` + `approve`),
+  not the dashboard. It syncs on every push to `main`.
+- The free Key Value tier refuses on-disk persistence, so the queue lives in memory; the free web
+  service sleeps after 15 idle minutes; the free Postgres instance is deleted after 30 days.
+
+### Verified
+
+- Vercel: production alias `https://proofgate-pi.vercel.app`; two deploys, the first uploading for
+  69.6 s and building for 48.4 s, later ones about 9 s / 33 s with a warm cache.
+- Render: the API deploy of `f0865678` went live in 25 s (build included in the earlier 82 s deploy
+  of `93eb3e0a`); the logs show `proofgate-server listening` and `/api/health` answering `200` with
+  `{"ok":true,"db":"up","redis":"up","version":"0.1.0"}` — migrations ran against the Render Postgres
+  and Redis is connected.
+- Through the front door: `/`, `/dashboard`, `/dashboard/memory`, `/dashboard/trends` and `/login`
+  answer `200`, an unknown path answers `404`; `/api/health` returns the API's own health JSON;
+  `/api/gate-proxy/api/repos` without a session returns the API's own
+  `401 {"error":{"code":"unauthorized",...}}`.
+
+### Limits
+
+- **No GitHub App exists yet.** The Render service has no `GITHUB_APP_ID` / `GITHUB_PRIVATE_KEY` /
+  `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` / `GITHUB_WEBHOOK_SECRET`, so `/api/auth/github/login`
+  answers `500` and no sign-in, installation sync, webhook or scan has been exercised on the
+  deployed pair (`docs/DEPLOY-RENDER.md` §1 and §3 list the fields and the variables).
+- **The Vercel project is not connected to Git** — a deploy is `vercel deploy --prod` from the
+  repository root.
+- **No real pull request was scanned end to end** on this deployment.
+
+## Serverpod Cloud deployment ✅ (sample data)
 
 **Live:** <https://proof-gate.serverpod.space/> — Serverpod Cloud project `proof-gate`, region Europe.
 The procedures are in `docs/DEPLOY-SERVERPOD.md` (front door) and `docs/DEPLOY-RENDER.md` (the Node
