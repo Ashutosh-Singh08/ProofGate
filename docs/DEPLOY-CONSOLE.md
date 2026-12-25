@@ -1,5 +1,11 @@
 # Deploying the ProofGate console as a public site
 
+**Live:** <https://proofgate-console-ashutosh-4vkj.onrender.com> (Render service
+`proofgate-console-ashutosh-4vkj`, free plan, region Frankfurt; Render appended
+the `-4vkj` suffix because the plain name was taken). The page asks for the
+access token — read the generated `PROOFGATE_CONSOLE_TOKEN` in the service's
+**Environment** tab.
+
 The console in the screenshot is the UI over the real analysis engine. It was
 built to run on the visitor's own machine (`docs/STATUS.md` — the local console
 has no authentication, so it stays on localhost). This runbook deploys the same
@@ -118,7 +124,34 @@ and the dashboard over the Render API); it is not needed to use the console.
   most, the same store the local console uses) and live under the temp
   directory.
 
-## What was verified locally
+## What was verified
+
+### On the deployed service
+
+`https://proofgate-console-ashutosh-4vkj.onrender.com`, built from `41ed21f0`
+(the first build failed because the image did not copy `packages/console/public`
+into the build stage — fixed in that commit; the second build was live 57 s after
+it started):
+
+- `GET /api/health` → `200 {"ok":true,"service":"proofgate-console","hosted":true}`;
+  `GET /api/meta` → `hosted: true`, `authRequired: true`, `retentionHours: 6`;
+  `GET /` → `200` without a session.
+- `POST /api/scan` and `GET /api/roots` without a session → `401`; a wrong token
+  → `401`; the right token → `{"ok":true}` and `pg_console_sid`; `GET /api/browse`,
+  `POST /api/locate`, `POST /api/decide` → `404`; a scan of `/etc` → `403`.
+- Uploading `benchmarks/fixtures/express-vuln` (16 files, 8 714 bytes) and scanning
+  it → `200`, 14 files read, **21 findings** (11 critical, 4 high, 6 medium), gate
+  `BLOCK` — the same result as the local console. `GET /api/tree` (16 files),
+  `GET /api/file`, `GET /api/history` (1 entry) and `POST /api/report` (SARIF) all
+  answered `200`.
+- `POST /api/clone` of `https://github.com/octocat/Hello-World` → `200`, 28 files,
+  26 661 bytes; `GET /api/roots` then listed the upload and the clone;
+  `DELETE /api/session` → `200` and `GET /api/roots` → `401` afterwards.
+- In headless Chrome against the deployed URL: the token bar, `List…`, upload →
+  scan → findings, Attack graph, Files, Plain language, CI snippet, Scan history
+  and a clone from a link all worked, and `Accept with reason…` was not rendered.
+
+### Locally, before the deployment
 
 Hosted mode was exercised against a local instance before the deployment
 (`PROOFGATE_CONSOLE_HOSTED=1`, `PORT=4173`):

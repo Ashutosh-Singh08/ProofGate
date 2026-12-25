@@ -924,8 +924,11 @@ and the workers on Render.
 
 ## Deployment: the console in hosted mode ✅
 
-The console from the screenshot as a public site — `render.console.yaml`, built from
-`deploy/Dockerfile.console`; the procedure and the limits are in `docs/DEPLOY-CONSOLE.md`.
+**Live:** <https://proofgate-console-ashutosh-4vkj.onrender.com> (Render service
+`proofgate-console-ashutosh-4vkj`, free plan, Frankfurt) — the console from the screenshot as a public
+site. `render.console.yaml`, built from `deploy/Dockerfile.console`; the procedure and the limits
+are in `docs/DEPLOY-CONSOLE.md`. The page asks for the generated `PROOFGATE_CONSOLE_TOKEN`
+(Render → the service → **Environment**).
 
 - Hosted mode keeps every route that reads the server's own disk out of reach: a visitor can only
   scan a folder they uploaded or a public repository they asked to clone, and only while their
@@ -934,15 +937,19 @@ The console from the screenshot as a public site — `render.console.yaml`, buil
 
 ### Verified
 
-- Locally (`PROOFGATE_CONSOLE_HOSTED=1`, `PORT=4173`): the page answers without a session while
-  `/api/scan` and `/api/roots` answer `401`; a wrong token answers `401`; `/api/browse`,
-  `/api/locate` and `/api/decide` answer `404`; a scan and a tree of a directory the session never
-  brought answer `403`; uploading `benchmarks/fixtures/express-vuln` and scanning it returned the
-  same 21 findings (11 critical, 4 high, 6 medium) and `BLOCK` the local console gives; cloning
-  `https://github.com/octocat/Hello-World` returned 30 files.
-- In headless Chrome: token bar, `List…`, upload → scan → findings, Attack graph, Files, Plain
-  language, CI snippet, Scan history and a clone from a link all worked, and `Accept with reason…`
-  was not rendered.
+- Deployed service: `/api/health` answers `200 {"ok":true,…,"hosted":true}` and `/api/meta` reports
+  `retentionHours: 6`; without a session `/api/scan` and `/api/roots` answer `401`, a wrong token
+  answers `401`; `/api/browse`, `/api/locate` and `/api/decide` answer `404`; a scan of `/etc`
+  answers `403`. Uploading `benchmarks/fixtures/express-vuln` (16 files, 8 714 bytes) and scanning it
+  returned 14 files read, 21 findings (11 critical, 4 high, 6 medium) and `BLOCK` — the same result
+  as the local console — with `/api/tree`, `/api/file`, `/api/history` and `/api/report` answering
+  `200`; cloning `octocat/Hello-World` returned 28 files and 26 661 bytes; sign-out answered `200`
+  and `/api/roots` `401` afterwards.
+- In headless Chrome against the deployed URL: token bar, `List…`, upload → scan → findings, Attack
+  graph, Files, Plain language, CI snippet, Scan history and a clone from a link all worked, and
+  `Accept with reason…` was not rendered.
+- Locally, before the deployment, the same flow was exercised against `PROOFGATE_CONSOLE_HOSTED=1`
+  on port 4173.
 - `packages/console/test/hosted.test.ts` asserts the token, the disabled routes, the session-owned
   roots, the per-session history, the scan budget, sign-out deleting what the session brought and
   the retention reaper.
