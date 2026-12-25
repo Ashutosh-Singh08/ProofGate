@@ -26,3 +26,6 @@ packages/core/test/.tmp/
 # benchmark corpus (cloned by benchmarks/run-benchmarks.*)
 benchmarks/corpus/
 benchmarks/out/
+
+.vercel
+.env*

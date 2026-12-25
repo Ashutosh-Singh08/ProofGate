@@ -1,18 +1,22 @@
 # Render blueprint for the ProofGate backend (the Node side of the deployment).
 #
-# The public site stays on Serverpod Cloud; this service is the real ProofGate
-# API behind it — Fastify, the analysis engine, the queue workers and the
-# sandbox verifier — with its Postgres and Redis (Render Key Value).
+# The public site is the Next.js app on Vercel; this service is the real
+# ProofGate API behind it — Fastify, the analysis engine, the queue workers and
+# the sandbox verifier — with its Postgres and Redis (Render Key Value).
 #
-# Deploy: push this file to the default branch, then in the Render dashboard
-# choose "New +" → "Blueprint" and connect this repository. The API is then at
-# https://proofgate-api.onrender.com (or the name you give the service).
+# The Vercel app forwards `/api/**` here (same-origin proxy), so the OAuth
+# state cookie, the callback and the `pg_session` cookie all belong to the
+# Vercel host the visitor is on.
 #
-# Plans below are the smallest paid ones, because the free Postgres instance is
-# deleted after 30 days and a free Key Value instance keeps nothing on disk. To
-# try it for free instead, change the three `plan:` values to `free` — a free
-# web service also stops after 15 idle minutes, so the first request after a
-# pause takes a few seconds.
+# Deploy: push this file to the default branch, then apply it with
+# `render blueprints create --repo https://github.com/Ashutosh-Singh08/ProofGate
+# --branch main` (or in the dashboard: "New +" → "Blueprint").
+#
+# Plans are the free ones, because this account has no payment method: a free
+# web service stops after 15 idle minutes (the first request after a pause takes
+# a few seconds), a free Postgres instance is deleted after 30 days, and a free
+# Key Value instance keeps nothing on disk. For a durable deployment change the
+# three `plan:` values to `0.5c-512mb`, `0.1c-256mb` and `256mb`.
 #
 # Secrets are deliberately NOT declared here: an environment variable that is
 # declared but left empty makes the server refuse to boot (it validates its
@@ -25,10 +29,12 @@
 
 services:
   - type: web
-    name: proofgate-api
+    # `proofgate-api.onrender.com` is taken by another Render account, so the
+    # name carries the owner and the URL is predictable.
+    name: proofgate-api-ashutosh
     runtime: docker
     region: frankfurt
-    plan: 0.5c-512mb
+    plan: free
     dockerfilePath: ./deploy/Dockerfile.server
     dockerContext: .
     healthCheckPath: /api/health
@@ -47,17 +53,17 @@ services:
         generateValue: true
       - key: COOKIE_SECURE
         value: 'true'
-      # The OAuth callback comes back through the Serverpod front door, so the
-      # state cookie and the session cookie belong to the public host.
+      # The OAuth callback comes back through the Vercel app, so the state
+      # cookie and the session cookie belong to the public host.
       - key: GITHUB_CALLBACK_URL
-        value: https://proof-gate.serverpod.space/api/auth/github/callback
+        value: https://proofgate-pi.vercel.app/api/auth/github/callback
       - key: LOG_LEVEL
         value: info
 
   - type: keyvalue
     name: proofgate-redis
     region: frankfurt
-    plan: 256mb
+    plan: free
     # The queue (BullMQ) must not have its keys evicted.
     maxmemoryPolicy: noeviction
     persistenceMode: journal-snapshot
@@ -66,7 +72,7 @@ services:
 databases:
   - name: proofgate-db
     region: frankfurt
-    plan: 0.1c-256mb
+    plan: free
     postgresMajorVersion: '16'
     databaseName: proofgate
     user: proofgate
