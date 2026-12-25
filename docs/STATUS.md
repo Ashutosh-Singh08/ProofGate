@@ -443,8 +443,10 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   any path that would leave the session directory (absolute, drive letter, `..`, NUL, too deep) and
   caps a session at 10 MB per file, 300 MB and 20 000 files. Uploads live under the OS temp
   directory, never inside a user repository, and directories older than 6 hours are removed at
-  start-up.
-- **157 tests:** 53 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
+  start-up (in hosted mode the reaper also removes them while the server runs).
+- **168 tests:** 11 hosted-mode tests (the token, the disabled routes, the session-owned roots, the
+  per-session history, the scan budget, sign-out deleting what the session brought, the retention
+  reaper) and 53 server tests (health, meta, static, traversal rejection, scan, rule filter, SARIF,
   Markdown, bad input, method rejection, the browse endpoint, `POST /api/locate` — found, ambiguous,
   not-found, wrong size, listed files as evidence, file, malformed and non-JSON body, foreign origin,
   wrong method — `POST /api/clone` — success, refusals before git runs, foreign origin, wrong method —
@@ -461,7 +463,7 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   failure, the size cap, the stale sweep), 9 for the file listing and reader (skip lists, the file
   cap, binary detection, the size cap, path escapes), 9 for the history store and the diff (save, list,
   read back, filter by repository, remove and clear, refused ids, unreadable files, the 50-scan cap;
-  new, fixed, changed and unchanged findings), plus 63 client tests that run
+  new, fixed, changed and unchanged findings), plus 64 client tests that run
   the real `public/app.js` in a `vm` with a minimal DOM stub against a real server (list
   open/navigate/up/typed path/bad path/select/Esc, choose folder/file: picker opens, real path lands in
   the field, two copies refused, nothing found, folder of a picked file, dismissed picker; upload:
@@ -505,7 +507,19 @@ scans are plain JSON in the user's home directory and are not encrypted; there i
 than 50, and the console never writes a scan into the repository being scanned — but a scan does
 write inside `<repository>/.proofgate` when that folder already exists (decision status flips, the
 summary cache), and accept-with-reason writes a decision there after the confirmation. Auto-fix is
-not offered from the console. The UI was verified through the
+not offered from the console.
+
+**Hosted mode** is the answer to "it has no authentication": `PROOFGATE_CONSOLE_HOSTED=1` plus a
+required `PROOFGATE_CONSOLE_TOKEN` (the server refuses to start without it) runs the same UI on a
+public server. The token is exchanged for an `HttpOnly` session cookie by `POST /api/session`;
+`/api/browse`, `/api/locate` and `/api/decide` answer `404`; `/api/tree`, `/api/file`, `/api/scan`
+and `/api/report` only accept a directory this session uploaded or cloned (`403` otherwise); saved
+scans are kept per session; `GET /api/roots` lists what the session brought; scans run one at a time
+with a per-session hourly budget; an upload or a clone is deleted after the retention window
+(6 hours by default, stated by `/api/meta` and shown on the page) and when the session ends. The
+pickers upload instead of locating, the repository field cannot be typed into, and `Accept with
+reason…` is not rendered. Outside hosted mode none of this exists. See `docs/DEPLOY-CONSOLE.md`.
+ The UI was verified through the
 endpoints, the vm-based client tests and headless Chrome screenshots at 1440 px and 900 px wide of
 the dark shell (start page, a real scan of `benchmarks/fixtures/express-vuln` with 21 findings and
 `BLOCK`, the findings view, the list filtered with the CRITICAL chip — "11 of 21 findings" —, the
@@ -908,6 +922,31 @@ and the workers on Render.
   repository root.
 - **No real pull request was scanned end to end** on this deployment.
 
+## Deployment: the console in hosted mode ✅
+
+The console from the screenshot as a public site — `render.console.yaml`, built from
+`deploy/Dockerfile.console`; the procedure and the limits are in `docs/DEPLOY-CONSOLE.md`.
+
+- Hosted mode keeps every route that reads the server's own disk out of reach: a visitor can only
+  scan a folder they uploaded or a public repository they asked to clone, and only while their
+  session is open (see the hosted-mode paragraph above).
+- The service is on the free plan: it sleeps after 15 idle minutes and its disk is ephemeral.
+
+### Verified
+
+- Locally (`PROOFGATE_CONSOLE_HOSTED=1`, `PORT=4173`): the page answers without a session while
+  `/api/scan` and `/api/roots` answer `401`; a wrong token answers `401`; `/api/browse`,
+  `/api/locate` and `/api/decide` answer `404`; a scan and a tree of a directory the session never
+  brought answer `403`; uploading `benchmarks/fixtures/express-vuln` and scanning it returned the
+  same 21 findings (11 critical, 4 high, 6 medium) and `BLOCK` the local console gives; cloning
+  `https://github.com/octocat/Hello-World` returned 30 files.
+- In headless Chrome: token bar, `List…`, upload → scan → findings, Attack graph, Files, Plain
+  language, CI snippet, Scan history and a clone from a link all worked, and `Accept with reason…`
+  was not rendered.
+- `packages/console/test/hosted.test.ts` asserts the token, the disabled routes, the session-owned
+  roots, the per-session history, the scan budget, sign-out deleting what the session brought and
+  the retention reaper.
+
 ## Serverpod Cloud deployment ✅ (sample data)
 
 **Live:** <https://proof-gate.serverpod.space/> — Serverpod Cloud project `proof-gate`, region Europe.
@@ -1023,7 +1062,7 @@ them in parallel made Vitest workers die on Windows, and a failure now names its
 | vscode-ext | `pnpm --filter proofgate-vscode run test` | 27 |
 | server | `pnpm --filter @proofgate/server run test` | 140 |
 | web | `pnpm --filter @proofgate/web run test` | 101 |
-| console | `pnpm --filter @proofgate/console run test` | 157 |
+| console | `pnpm --filter @proofgate/console run test` | 168 |
 | cli | `pnpm --filter proofgate run test` | 38 |
 
 ## What is still not built
@@ -1033,7 +1072,7 @@ All ten PRD milestones now exist in this repository. What remains, in order of v
 | Item | Why it is not here |
 | --- | --- |
 | Express recogniser support for `require('express').Router()`, factory mounts and routers received as function parameters | diagnosed and reproduced in milestone 10; it is the dominant recall loss on real repositories |
-| Deploying the real API (`packages/server` + Postgres + Redis) | the blueprint and runbook exist (`render.yaml`, `docs/DEPLOY-RENDER.md`) but were never applied: no Render deploy, no GitHub App, no real pull request scanned end to end |
+| Deploying the real API (`packages/server` + Postgres + Redis) | deployed on Render (`docs/DEPLOY-RENDER.md`); what is missing is the GitHub App: no credentials, so no sign-in, installation sync, webhook or real pull request has been scanned on it |
 | Live GitHub App verification | no App credentials; every GitHub call is tested through an injected fetch |
 | A real editor session for milestone 6 | no VS Code host here; the extension host is type-checked, the language server is exercised over a real connection |
 | k6 load test | k6 is not installed; `benchmarks/k6-webhook-load.js` is unexecuted |

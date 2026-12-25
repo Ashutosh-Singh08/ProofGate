@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { locate, LocateError, type LocateRequest } from './locate';
 import { cloneRepository, CloneError, type GitRunner } from './clone';
 import { listFiles, readFileForView, FilesError } from './files';
@@ -27,6 +29,34 @@ export interface ConsoleOptions {
   cloneGit?: GitRunner;
   /** Where scans are saved; defaults to `~/.proofgate/console-scans`. */
   history?: HistoryStore;
+
+  /**
+   * Hosted mode: the console runs on a public server instead of the visitor's
+   * machine.
+   *
+   * Only what the visitor brought is reachable: a folder they uploaded or a
+   * public repository they asked to clone, both in a temporary directory that
+   * belongs to their session. The routes that look at the server's own disk
+   * (`/api/browse`, `/api/locate`, `/api/tree` and `/api/file` outside a
+   * session root, `/api/decide`) are refused, saved scans are kept per
+   * session, and every route except `/api/health`, `/api/meta` and
+   * `/api/session` needs a session.
+   */
+  hosted?: boolean;
+  /** Shared access token; required in hosted mode. */
+  token?: string;
+  /** Base directory for the per-session scan stores (hosted mode). */
+  historyBaseDir?: string;
+  /** Scans that may run at the same time in hosted mode (default 1). */
+  maxConcurrentScans?: number;
+  /** Scans one session may run per hour in hosted mode (default 30). */
+  scansPerHour?: number;
+  /** Hosted mode: an upload or a clone is deleted this long after it arrives (default 6 hours). */
+  rootRetentionMs?: number;
+  /** Hosted mode: a session is dropped this long after it was opened (default 24 hours). */
+  sessionTtlMs?: number;
+  /** Hosted mode: how often the reaper runs (default 5 minutes). */
+  sweepIntervalMs?: number;
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -222,6 +252,69 @@ function checkedRef(value: unknown, name: string): string | undefined {
   return value;
 }
 
+/* --------------------------------------------------------------- hosted */
+
+/** Cookie that carries the hosted session. */
+const SESSION_COOKIE = 'pg_console_sid';
+const SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+/** Live sessions kept; the oldest is dropped beyond this. */
+const MAX_SESSIONS = 500;
+/** Routes that answer without a session, so the page itself can load. */
+const PUBLIC_ROUTES = new Set(['/api/health', '/api/meta', '/api/session']);
+/** Hosted mode: how long an upload or a clone stays on the server. */
+const DEFAULT_ROOT_RETENTION_MS = 6 * 60 * 60_000;
+/** Hosted mode: how long a session lives; the cookie carries the same age. */
+const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60_000;
+/** Hosted mode: how often the reaper looks for what it should delete. */
+const DEFAULT_SWEEP_INTERVAL_MS = 5 * 60_000;
+
+/** A directory a hosted session brought to the server. */
+interface HostedRoot {
+  sid: string;
+  kind: 'upload' | 'clone';
+  label: string;
+  createdAt: number;
+}
+
+interface HostedSession {
+  id: string;
+  createdAt: number;
+  /** Scan start times inside the last hour, for the rate limit. */
+  scans: number[];
+}
+
+function readCookie(request: http.IncomingMessage, name: string): string | null {
+  const header = request.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key === name) return decodeURIComponent(rest.join('='));
+  }
+  return null;
+}
+
+/** Constant-time comparison of two secrets of any length. */
+function secretMatches(expected: string, given: string): boolean {
+  const a = createHash('sha256').update(expected).digest();
+  const b = createHash('sha256').update(given).digest();
+  return timingSafeEqual(a, b);
+}
+
+function sessionCookie(id: string, request: http.IncomingMessage, maxAge: number): string {
+  const forwarded = request.headers['x-forwarded-proto'];
+  const secure = forwarded === 'https' || (request.socket as { encrypted?: boolean }).encrypted === true;
+  return [
+    `${SESSION_COOKIE}=${encodeURIComponent(id)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAge}`,
+    secure ? 'Secure' : '',
+  ]
+    .filter((part) => part.length > 0)
+    .join('; ');
+}
+
 /**
  * Tiny HTTP server for the local console.
  *
@@ -229,11 +322,148 @@ function checkedRef(value: unknown, name: string): string | undefined {
  * it never computes findings itself.
  */
 export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
-  const defaultRoot = options.defaultRoot ?? process.cwd();
-  const fixtures = options.fixtures ?? [];
+  const hosted = options.hosted === true;
+  if (hosted && (!options.token || options.token.trim().length === 0)) {
+    throw new Error('hosted mode needs an access token (PROOFGATE_CONSOLE_TOKEN)');
+  }
+  const token = options.token ?? '';
+  const maxConcurrentScans = Math.max(1, options.maxConcurrentScans ?? 1);
+  const scansPerHour = Math.max(1, options.scansPerHour ?? 30);
+  const rootRetentionMs = Math.max(0, options.rootRetentionMs ?? DEFAULT_ROOT_RETENTION_MS);
+  const sessionTtlMs = Math.max(0, options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS);
+  const sweepIntervalMs = Math.max(0, options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS);
+  const historyBaseDir = options.historyBaseDir ?? path.join(os.tmpdir(), 'proofgate-console-scans');
+
+  const defaultRoot = hosted ? null : (options.defaultRoot ?? process.cwd());
+  const fixtures = hosted ? [] : (options.fixtures ?? []);
   const publicDir = options.publicDir ?? path.resolve(__dirname, '..', 'public');
   const uploads = options.uploads ?? createUploadStore();
-  const history = options.history ?? createHistoryStore();
+  /** Local mode keeps every scan in one store; hosted mode gives each session its own. */
+  const localHistory = hosted ? null : (options.history ?? createHistoryStore());
+
+  const sessions = new Map<string, HostedSession>();
+  const sessionStores = new Map<string, HistoryStore>();
+  const roots = new Map<string, HostedRoot>();
+  let runningScans = 0;
+
+  function sessionOf(request: http.IncomingMessage): HostedSession | null {
+    if (!hosted) return null;
+    const id = readCookie(request, SESSION_COOKIE);
+    if (!id || !SESSION_PATTERN.test(id)) return null;
+    return sessions.get(id) ?? null;
+  }
+
+  function requireSession(request: http.IncomingMessage, response: http.ServerResponse): HostedSession | null {
+    const session = sessionOf(request);
+    if (!session) {
+      sendJson(response, 401, { error: 'sign in with the access token to use the hosted console' });
+      return null;
+    }
+    return session;
+  }
+
+  function historyOf(session: HostedSession | null): HistoryStore {
+    if (!hosted) return localHistory as HistoryStore;
+    if (!session) throw new HistoryError('no session', 401);
+    let store = sessionStores.get(session.id);
+    if (!store) {
+      store = createHistoryStore(path.join(historyBaseDir, session.id));
+      sessionStores.set(session.id, store);
+    }
+    return store;
+  }
+
+  function registerRoot(rootDir: string, session: HostedSession | null, kind: HostedRoot['kind'], label: string): void {
+    if (!hosted || !session) return;
+    roots.set(path.resolve(rootDir), { sid: session.id, kind, label, createdAt: Date.now() });
+  }
+
+  /** Hosted mode: the directory has to be one this session uploaded or cloned. */
+  function ownsRoot(rootDir: string, session: HostedSession | null): boolean {
+    const entry = roots.get(path.resolve(rootDir));
+    return Boolean(session && entry && entry.sid === session.id);
+  }
+
+  /**
+   * Hosted mode: ends a session and takes with it everything that session
+   * brought — the directories it uploaded or cloned and the scans it saved.
+   */
+  function dropSession(id: string): void {
+    sessions.delete(id);
+    sessionStores.delete(id);
+
+    for (const [rootDir, entry] of [...roots.entries()]) {
+      if (entry.sid !== id) continue;
+      roots.delete(rootDir);
+      try {
+        fs.rmSync(rootDir, { recursive: true, force: true });
+      } catch {
+        /* already gone */
+      }
+    }
+
+    try {
+      fs.rmSync(path.join(historyBaseDir, id), { recursive: true, force: true });
+    } catch {
+      /* no scans were saved */
+    }
+  }
+
+  /**
+   * Hosted mode: deletes what has been on the server long enough. An upload or
+   * a clone is deleted after `rootRetentionMs`, a session after `sessionTtlMs`,
+   * and a directory that vanished by itself is dropped from the registry.
+   */
+  function sweepExpired(): void {
+    const now = Date.now();
+    const rootCutoff = now - rootRetentionMs;
+    for (const [rootDir, entry] of [...roots.entries()]) {
+      let gone = false;
+      try {
+        gone = !fs.existsSync(rootDir);
+      } catch {
+        gone = true;
+      }
+      if (!gone && entry.createdAt >= rootCutoff) continue;
+      roots.delete(rootDir);
+      try {
+        fs.rmSync(rootDir, { recursive: true, force: true });
+      } catch {
+        /* already gone */
+      }
+    }
+
+    const sessionCutoff = now - sessionTtlMs;
+    for (const session of [...sessions.values()]) {
+      if (session.createdAt < sessionCutoff) dropSession(session.id);
+    }
+  }
+
+  /** Hosted mode: one scan at a time, and a per-session hourly budget. */
+  function takeScanSlot(session: HostedSession | null, response: http.ServerResponse): boolean {
+    if (!hosted) return true;
+    if (runningScans >= maxConcurrentScans) {
+      sendJson(response, 429, { error: 'the server is busy scanning another repository — try again in a moment' });
+      return false;
+    }
+    if (session) {
+      const cutoff = Date.now() - 60 * 60_000;
+      session.scans = session.scans.filter((started) => started > cutoff);
+      if (session.scans.length >= scansPerHour) {
+        sendJson(response, 429, {
+          error: `this session has used its ${scansPerHour} scans for the hour — try again later`,
+        });
+        return false;
+      }
+      session.scans.push(Date.now());
+    }
+    runningScans += 1;
+    return true;
+  }
+
+  function releaseScanSlot(): void {
+    if (hosted) runningScans = Math.max(0, runningScans - 1);
+  }
 
   /**
    * Folder upload: `POST /api/upload` opens a session, `PUT /api/upload/<id>?path=<relative>`
@@ -271,7 +501,9 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
           sendJson(response, 405, { error: 'method not allowed' });
           return;
         }
-        sendJson(response, 200, uploads.commit(id));
+        const summary = uploads.commit(id);
+        registerRoot(summary.rootDir, sessionOf(request), 'upload', path.basename(summary.rootDir));
+        sendJson(response, 200, summary);
         return;
       }
 
@@ -296,17 +528,22 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
     }
   }
 
-  return http.createServer((request, response) => {
+  const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const route = url.pathname;
 
     if (request.method === 'GET' && route === '/api/health') {
-      sendJson(response, 200, { ok: true, service: 'proofgate-console' });
+      sendJson(response, 200, { ok: true, service: 'proofgate-console', hosted });
       return;
     }
 
     if (request.method === 'GET' && route === '/api/meta') {
       sendJson(response, 200, {
+        hosted,
+        authRequired: hosted,
+        authenticated: hosted ? sessionOf(request) !== null : true,
+        /** Hosted mode: how long an upload or a clone stays on the server. */
+        retentionHours: hosted ? Math.round((rootRetentionMs / 3_600_000) * 10) / 10 : null,
         defaultRoot,
         fixtures,
         rules: ALL_RULES.map((rule) => ({
@@ -319,9 +556,100 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       return;
     }
 
+    /* Hosted mode: the token is exchanged for a session cookie. */
+    if (hosted && route === '/api/session') {
+      const current = sessionOf(request);
+      if (request.method === 'GET') {
+        sendJson(response, 200, { authenticated: current !== null });
+        return;
+      }
+      if (request.method === 'DELETE') {
+        if (current) dropSession(current.id);
+        response.setHeader('set-cookie', sessionCookie('', request, 0));
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: 'method not allowed' });
+        return;
+      }
+
+      void (async (): Promise<void> => {
+        try {
+          const raw = await readBody(request);
+          let given = '';
+          try {
+            const parsed = raw.length > 0 ? (JSON.parse(raw) as { token?: unknown }) : {};
+            given = typeof parsed.token === 'string' ? parsed.token : '';
+          } catch {
+            sendJson(response, 400, { error: 'body must be JSON' });
+            return;
+          }
+          if (!secretMatches(token, given)) {
+            sendJson(response, 401, { error: 'that access token is not correct' });
+            return;
+          }
+
+          const id = randomUUID();
+          if (sessions.size >= MAX_SESSIONS) {
+            const oldest = [...sessions.values()].sort((left, right) => left.createdAt - right.createdAt)[0];
+            if (oldest) dropSession(oldest.id);
+          }
+          sessions.set(id, { id, createdAt: Date.now(), scans: [] });
+          response.setHeader(
+            'set-cookie',
+            sessionCookie(id, request, Math.max(1, Math.round(sessionTtlMs / 1000))),
+          );
+          sendJson(response, 200, { ok: true });
+        } catch (error) {
+          sendJson(response, 500, { error: (error as Error).message });
+        }
+      })();
+      return;
+    }
+
+    /* Everything else needs a session in hosted mode. */
+    if (hosted && route.startsWith('/api/') && !PUBLIC_ROUTES.has(route)) {
+      if (!requireSession(request, response)) return;
+    }
+
+    /* Hosted mode: the directories this session brought to the server. */
+    if (route === '/api/roots') {
+      if (!hosted) {
+        sendJson(response, 404, { error: 'not found' });
+        return;
+      }
+      if (request.method !== 'GET') {
+        sendJson(response, 405, { error: 'method not allowed' });
+        return;
+      }
+      const session = sessionOf(request);
+      const mine = [...roots.entries()]
+        .filter(([, entry]) => entry.sid === session?.id)
+        .map(([rootDir, entry]) => ({ rootDir, kind: entry.kind, label: entry.label, createdAt: entry.createdAt }))
+        .filter((entry) => fs.existsSync(entry.rootDir));
+      sendJson(response, 200, { roots: mine });
+      return;
+    }
+
+    if (hosted && (route === '/api/browse' || route === '/api/locate' || route === '/api/decide')) {
+      const why =
+        route === '/api/browse'
+          ? 'the folder browser is off on the hosted console — upload a folder instead'
+          : route === '/api/locate'
+            ? 'looking for a folder on this machine is off on the hosted console — upload the folder instead'
+            : 'decisions are off on the hosted console — they are written into the repository, and the server never writes into your code';
+      sendJson(response, 404, { error: why });
+      return;
+    }
+
     if (request.method === 'GET' && route === '/api/browse') {
       const requested = url.searchParams.get('path');
       const target = requested && requested.length > 0 ? requested : defaultRoot;
+      if (!target) {
+        sendJson(response, 400, { error: 'no folder to list' });
+        return;
+      }
       const absolute = path.resolve(target);
 
       if (!fs.existsSync(absolute)) {
@@ -355,10 +683,32 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       try {
         if (route === '/api/tree') {
           const requested = url.searchParams.get('root');
-          sendJson(response, 200, listFiles(requested && requested.length > 0 ? requested : defaultRoot));
+          const root = requested && requested.length > 0 ? requested : defaultRoot;
+          if (!root) {
+            sendJson(response, 400, { error: 'this scan has no directory to list' });
+            return;
+          }
+          if (hosted && !ownsRoot(root, sessionOf(request))) {
+            sendJson(response, 403, { error: 'that directory is not one of yours — upload a folder or clone a public repository' });
+            return;
+          }
+          sendJson(response, 200, listFiles(root));
         } else {
           const requested = url.searchParams.get('path') ?? '';
           const root = url.searchParams.get('root');
+          if (hosted) {
+            // Without a root the route would read any path on the server, so the root is required here.
+            if (!root || root.length === 0) {
+              sendJson(response, 400, { error: 'this file view needs the directory it belongs to' });
+              return;
+            }
+            if (!ownsRoot(root, sessionOf(request))) {
+              sendJson(response, 403, { error: 'that directory is not one of yours — upload a folder or clone a public repository' });
+              return;
+            }
+            sendJson(response, 200, readFileForView(requested, root));
+            return;
+          }
           sendJson(response, 200, readFileForView(requested, root && root.length > 0 ? root : undefined));
         }
       } catch (error) {
@@ -407,6 +757,7 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
             baseDir: options.cloneBaseDir,
             runGit: options.cloneGit,
           });
+          registerRoot(result.rootDir, sessionOf(request), 'clone', `${result.owner}/${result.name}`);
           sendJson(response, 200, result);
         } catch (error) {
           const status = error instanceof CloneError ? error.status : 500;
@@ -506,7 +857,7 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
             return;
           }
           const result = await locate(parsed as LocateRequest, {
-            extraRoots: options.locateRoots ?? [defaultRoot],
+            extraRoots: options.locateRoots ?? (defaultRoot ? [defaultRoot] : []),
             restrictToRoots: Array.isArray(options.locateRoots),
           });
           const status =
@@ -528,6 +879,8 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
 
     if (request.method === 'POST' && (route === '/api/scan' || route === '/api/report')) {
       void (async (): Promise<void> => {
+        const session = sessionOf(request);
+        let slot = false;
         try {
           const raw = await readBody(request);
           const body = (raw ? JSON.parse(raw) : {}) as Partial<ScanRequest> & {
@@ -537,6 +890,7 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
           };
           // Only a scan is saved; a report re-runs the engine and must not add a second copy.
           const saveHistory = route === '/api/scan' && body.saveHistory !== false;
+          const store = historyOf(session);
 
           // A report for a saved scan renders that saved result, so the export says what the
           // scan on screen says even if the repository has changed since.
@@ -546,7 +900,7 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
               sendJson(response, 403, { error: 'cross-origin report requests are refused' });
               return;
             }
-            const saved = history.get(historyId);
+            const saved = store.get(historyId);
             const savedFormat = body.format === 'markdown' ? 'markdown' : 'sarif';
             const savedText = savedFormat === 'markdown' ? toMarkdown(saved.result) : toSarifJson(saved.result);
             response.writeHead(200, {
@@ -560,13 +914,34 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
             response.end(savedText);
             return;
           }
-          const rootDir = typeof body.rootDir === 'string' && body.rootDir.length > 0 ? body.rootDir : defaultRoot;
+          const requestedRoot = typeof body.rootDir === 'string' && body.rootDir.length > 0 ? body.rootDir : null;
+          if (hosted && !requestedRoot) {
+            sendJson(response, 400, {
+              error: 'choose a repository first: upload a folder or clone a public repository',
+            });
+            return;
+          }
+          const rootDir = requestedRoot ?? defaultRoot;
+          if (!rootDir) {
+            sendJson(response, 400, { error: 'no directory to scan' });
+            return;
+          }
           const absolute = path.resolve(rootDir);
+
+          if (hosted && !ownsRoot(absolute, session)) {
+            sendJson(response, 403, {
+              error: 'that directory is not one of yours — upload a folder or clone a public repository',
+            });
+            return;
+          }
 
           if (!fs.existsSync(absolute) || !fs.statSync(absolute).isDirectory()) {
             sendJson(response, 400, { error: `not a directory: ${absolute}` });
             return;
           }
+
+          if (!takeScanSlot(session, response)) return;
+          slot = true;
 
           const mode: ScanMode = body.mode === 'staged' || body.mode === 'range' ? body.mode : 'full';
 
@@ -612,10 +987,12 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
             return;
           }
 
-          sendJson(response, 200, { result, historyId: saveHistory ? history.save(result).id : null });
+          sendJson(response, 200, { result, historyId: saveHistory ? store.save(result).id : null });
         } catch (error) {
           const status = error instanceof OptionError ? 400 : error instanceof HistoryError ? error.status : 500;
           sendJson(response, status, { error: (error as Error).message });
+        } finally {
+          if (slot) releaseScanSlot();
         }
       })();
       return;
@@ -628,15 +1005,16 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
       }
 
       try {
+        const store = historyOf(sessionOf(request));
         if (route === '/api/history') {
           if (request.method === 'GET') {
             const root = url.searchParams.get('root');
-            sendJson(response, 200, { entries: history.list(root && root.length > 0 ? root : undefined) });
+            sendJson(response, 200, { entries: store.list(root && root.length > 0 ? root : undefined) });
             return;
           }
           if (request.method === 'DELETE') {
             const root = url.searchParams.get('root');
-            sendJson(response, 200, { removed: history.clear(root && root.length > 0 ? root : undefined) });
+            sendJson(response, 200, { removed: store.clear(root && root.length > 0 ? root : undefined) });
             return;
           }
           sendJson(response, 405, { error: 'method not allowed' });
@@ -654,18 +1032,18 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
             sendJson(response, 400, { error: 'both from and to are required' });
             return;
           }
-          sendJson(response, 200, diffScans(history.get(from).result, history.get(to).result));
+          sendJson(response, 200, diffScans(store.get(from).result, store.get(to).result));
           return;
         }
 
         const id = route.slice('/api/history/'.length);
         if (request.method === 'GET') {
-          const { result, ...entry } = history.get(id);
+          const { result, ...entry } = store.get(id);
           sendJson(response, 200, { entry, result });
           return;
         }
         if (request.method === 'DELETE') {
-          const removed = history.remove(id);
+          const removed = store.remove(id);
           sendJson(response, removed ? 200 : 404, removed ? { removed: true } : { error: 'no such scan' });
           return;
         }
@@ -696,6 +1074,17 @@ export function createConsoleServer(options: ConsoleOptions = {}): http.Server {
 
     sendJson(response, 405, { error: 'method not allowed' });
   });
+
+  if (hosted && sweepIntervalMs > 0) {
+    sweepExpired();
+    const timer = setInterval(sweepExpired, sweepIntervalMs);
+    timer.unref();
+    server.once('close', () => {
+      clearInterval(timer);
+    });
+  }
+
+  return server;
 }
 
 export interface StartedConsole {

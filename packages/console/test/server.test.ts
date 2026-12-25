@@ -69,7 +69,7 @@ describe('console server', () => {
   it('answers the health check', async () => {
     const response = await fetch(`${started.url}/api/health`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, service: 'proofgate-console' });
+    expect(await response.json()).toEqual({ ok: true, service: 'proofgate-console', hosted: false });
   });
 
   it('exposes the rule catalogue and fixture quick-picks', async () => {

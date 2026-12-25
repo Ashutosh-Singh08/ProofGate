@@ -20,6 +20,9 @@
       search: '',
       rules: new Set(),
     },
+    /** Hosted mode and whether this browser holds a session (see `hosted()`). */
+    hosted: false,
+    authenticated: true,
   };
 
   /* ------------------------------------------------------------ helpers */
@@ -65,6 +68,105 @@
     status.hidden = false;
     status.className = isError ? 'status error' : 'status';
     status.textContent = message;
+  }
+
+  /* -------------------------------------------------------------- hosted */
+
+  /**
+   * Hosted mode: `/api/meta` says `hosted: true`, which means the console runs
+   * on a public server. There is no folder to browse on that machine, so the
+   * pickers upload what the browser hands them, `List…` shows what this session
+   * already uploaded or cloned, the repository field cannot be typed into, and
+   * the scan controls ask for the access token first.
+   */
+  function hosted() {
+    return Boolean(state.meta && state.meta.hosted);
+  }
+
+  function showAuthBar(message) {
+    const form = document.getElementById('auth-form');
+    if (!form) return;
+    form.hidden = false;
+    if (message) setStatus(message, true);
+    const input = document.getElementById('auth-token');
+    if (input && typeof input.focus === 'function') input.focus();
+  }
+
+  function hideAuthBar() {
+    const form = document.getElementById('auth-form');
+    if (form) form.hidden = true;
+  }
+
+  /**
+   * Every `/api/**` call goes through here, so a session that ran out (or was
+   * never opened) asks for the token again instead of failing silently.
+   */
+  const nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+  if (nativeFetch) {
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      const promise = nativeFetch(input, init);
+      if (!url.startsWith('/api/') || url.startsWith('/api/session') || url.startsWith('/api/meta')) {
+        return promise;
+      }
+      return promise.then((response) => {
+        if (response.status === 401 && hosted()) {
+          state.authenticated = false;
+          setScanControls(true);
+          showAuthBar('this hosted console needs the access token — paste it above');
+        }
+        return response;
+      });
+    };
+  }
+
+  /** Rewrites the parts of the page that only make sense next to the visitor's own disk. */
+  function applyHosted() {
+    if (!hosted()) return;
+
+    // The server decides how long an upload stays; say what it said, not a guess.
+    const hours = typeof state.meta?.retentionHours === 'number' ? state.meta.retentionHours : null;
+    const kept = hours === null ? 'when the server is restarted' : hours === 1 ? 'after an hour' : `after ${hours} hours`;
+
+    const chip = document.getElementById('mode-chip');
+    if (chip) chip.textContent = 'hosted · scans run on the server';
+
+    const footer = document.getElementById('footer-note');
+    if (footer) {
+      footer.textContent = `ProofGate console · code you upload is scanned on the server and deleted ${kept}`;
+    }
+
+    const step = document.getElementById('hint-step-1');
+    if (step) {
+      clear(step);
+      step.append(
+        'Choose a repository: upload a folder from this computer — it is copied to the server — or paste a link to a public repository to clone it.',
+      );
+    }
+
+    const note = document.getElementById('hint-note');
+    if (note) {
+      note.textContent =
+        `Your code is uploaded to this server, scanned there and deleted ${kept}; a cloned repository is deleted the same way. Nothing is written into your repository, and the scanner cannot read anything else on the server.`;
+    }
+
+    const rootInput = document.getElementById('root-dir');
+    if (rootInput) {
+      rootInput.readOnly = true;
+      rootInput.placeholder = 'upload or clone a repository';
+    }
+
+    const folder = document.getElementById('locate-folder');
+    if (folder) folder.title = 'Upload a folder from this computer';
+    const file = document.getElementById('locate-file');
+    if (file) file.title = 'Upload the files you pick from this computer';
+    const upload = document.getElementById('upload-button');
+    if (upload) upload.title = 'Upload a whole folder from this computer';
+    const browse = document.getElementById('browse-button');
+    if (browse) browse.title = 'The folders and repositories you uploaded or cloned in this session';
+
+    // The history pane still works — scans are saved per session.
+    renderQuickPicks();
   }
 
   /* --------------------------------------------------------------- views */
@@ -588,14 +690,16 @@
             void openFilesView(finding.filePath, finding.startLine);
           },
         }),
-        el('button', {
-          class: 'ghost mini',
-          type: 'button',
-          text: 'Accept with reason…',
-          onClick: () => {
-            openDecideModal(finding);
-          },
-        }),
+        hosted()
+          ? null
+          : el('button', {
+              class: 'ghost mini',
+              type: 'button',
+              text: 'Accept with reason…',
+              onClick: () => {
+                openDecideModal(finding);
+              },
+            }),
       ]),
     );
 
@@ -1404,6 +1508,92 @@
     document.getElementById('browse-path').focus();
   }
 
+  /**
+   * Hosted mode has no folder tree to walk: `List…` shows the directories this
+   * session uploaded or cloned, and picking one puts it in the repository field.
+   */
+  async function openRoots() {
+    const modal = document.getElementById('browse-modal');
+    const list = document.getElementById('browse-list');
+    const title = document.getElementById('browse-title');
+    if (title) title.textContent = 'Your uploads and clones';
+    for (const id of ['browse-up', 'browse-path', 'browse-go', 'browse-select']) {
+      const node = document.getElementById(id);
+      if (node) node.hidden = true;
+    }
+
+    modal.hidden = false;
+    browse.open = true;
+    browse.path = null;
+    clear(list);
+    setBrowseStatus('loading…', false);
+
+    try {
+      const response = await fetch('/api/roots');
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `request failed (${response.status})`);
+
+      const roots = body.roots ?? [];
+      if (roots.length === 0) {
+        setBrowseStatus('nothing uploaded or cloned in this session yet', false);
+        return;
+      }
+
+      for (const entry of roots) {
+        list.append(
+          el('li', {}, [
+            el('button', {
+              class: 'browse-entry',
+              type: 'button',
+              text: `${entry.kind === 'clone' ? 'clone' : 'upload'} — ${entry.label}`,
+              title: entry.rootDir,
+              onClick: () => {
+                document.getElementById('root-dir').value = entry.rootDir;
+                closeBrowser();
+                setStatus(`folder set to ${entry.rootDir} — press Scan`, false);
+              },
+            }),
+          ]),
+        );
+      }
+      setBrowseStatus(`${roots.length} directory(ies) from this session`, false);
+    } catch (error) {
+      setBrowseStatus(error.message, true);
+    }
+  }
+
+  /** Hosted mode: the access token is exchanged for a session cookie. */
+  async function unlock(event) {
+    event.preventDefault();
+    const input = document.getElementById('auth-token');
+    const token = input.value.trim();
+    if (!token) {
+      setStatus('paste the access token first', true);
+      return;
+    }
+
+    const button = document.getElementById('auth-button');
+    button.disabled = true;
+    try {
+      const response = await (nativeFetch ?? window.fetch)('/api/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || `sign-in failed (${response.status})`);
+
+      state.authenticated = true;
+      input.value = '';
+      hideAuthBar();
+      setStatus('unlocked — upload a folder or paste a link to a public repository', false);
+    } catch (error) {
+      setStatus(`could not unlock: ${error.message}`, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function closeBrowser() {
     document.getElementById('browse-modal').hidden = true;
     browse.open = false;
@@ -2102,6 +2292,10 @@
       mode: document.getElementById('mode').value,
     };
 
+    if (hosted() && !payload.rootDir) {
+      throw new Error('choose a repository first: upload a folder or clone a public repository');
+    }
+
     const rules = state.meta?.rules ?? [];
     if (rules.length > 0 && options.disabledRules.size > 0) {
       const chosen = rules.map((rule) => rule.id).filter((id) => !options.disabledRules.has(id));
@@ -2728,7 +2922,10 @@
     document.getElementById('plain-close').addEventListener('click', backToFindings);
     document.getElementById('plain-done').addEventListener('click', backToFindings);
 
-    document.getElementById('browse-button').addEventListener('click', openBrowser);
+    document.getElementById('browse-button').addEventListener('click', () => {
+      if (hosted()) void openRoots();
+      else openBrowser();
+    });
     document.getElementById('upload-button').addEventListener('click', () => {
       document.getElementById('upload-input').click();
     });
@@ -2742,10 +2939,28 @@
       document.getElementById('locate-file-input').click();
     });
     document.getElementById('locate-folder-input').addEventListener('change', (event) => {
-      void locateSelection('folder', event.target.files);
+      if (!hosted()) {
+        void locateSelection('folder', event.target.files);
+        return;
+      }
+      // Hosted mode cannot look for the folder on a machine that is not the visitor's: upload it.
+      const input = event.target;
+      void uploadRepository(input.files).then(() => {
+        input.value = '';
+      });
     });
     document.getElementById('locate-file-input').addEventListener('change', (event) => {
-      void locateSelection('file', event.target.files);
+      if (!hosted()) {
+        void locateSelection('file', event.target.files);
+        return;
+      }
+      const input = event.target;
+      void uploadRepository(input.files).then(() => {
+        input.value = '';
+      });
+    });
+    document.getElementById('auth-form').addEventListener('submit', (event) => {
+      void unlock(event);
     });
     document.getElementById('browse-close').addEventListener('click', closeBrowser);
     document.getElementById('browse-cancel').addEventListener('click', closeBrowser);
@@ -2773,12 +2988,20 @@
 
     try {
       state.meta = await loadMeta();
+      state.hosted = Boolean(state.meta.hosted);
+      state.authenticated = state.meta.authenticated !== false;
       document.getElementById('root-dir').value = state.meta.defaultRoot ?? '';
+      applyHosted();
       renderQuickPicks();
       renderOptionRules();
       syncOptionFields();
       updateOptionsLabel();
-      setStatus('ready — press Scan', false);
+      if (hosted() && !state.authenticated) {
+        showAuthBar('');
+        setStatus('paste the access token to scan', false);
+      } else {
+        setStatus(hosted() ? 'ready — upload a folder or paste a link to a public repository' : 'ready — press Scan', false);
+      }
     } catch (error) {
       setStatus(`could not reach the engine: ${error.message}`, true);
     }

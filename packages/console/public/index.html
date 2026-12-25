@@ -48,7 +48,7 @@
         </div>
 
         <div class="nav-foot">
-          <span class="local-chip">local &middot; this machine only</span>
+          <span class="local-chip" id="mode-chip">local &middot; this machine only</span>
           <span id="engine-info">ProofGate engine &middot; deterministic rules</span>
         </div>
       </aside>
@@ -75,6 +75,21 @@
         </header>
 
         <div class="scan-controls" id="scan-controls">
+        <form class="clone-bar" id="auth-form" hidden>
+          <div class="field grow">
+            <label for="auth-token">Access token</label>
+            <input
+              id="auth-token"
+              name="token"
+              type="password"
+              placeholder="the token this hosted console was started with"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </div>
+          <button type="submit" class="ghost" id="auth-button">Unlock</button>
+        </form>
+
         <form class="scan-bar" id="scan-form">
           <div class="field grow">
             <label for="root-dir">Repository</label>
@@ -209,7 +224,7 @@
         <section class="start-hint" id="start-hint">
           <h2>Scan a folder to see what would block a release</h2>
           <ol>
-            <li>
+            <li id="hint-step-1">
               Point <strong>Repository</strong> at a folder on this machine — pick it with the folder
               picker, or paste a public link to clone it.
             </li>
@@ -222,7 +237,7 @@
               it. A finding can be accepted with a reason — that writes a decision file, and asks first.
             </li>
           </ol>
-          <p class="muted">
+          <p class="muted" id="hint-note">
             Nothing about the scan leaves this machine. Scanning reads the folder; it writes nothing into it.
           </p>
         </section>
@@ -473,7 +488,7 @@
     </div>
 
     <footer class="footer">
-      <span class="muted">ProofGate console &middot; runs on this machine only</span>
+      <span class="muted" id="footer-note">ProofGate console &middot; runs on this machine only</span>
     </footer>
 
     <script src="/app.js"></script>

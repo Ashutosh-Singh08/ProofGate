@@ -1,0 +1,110 @@
+# syntax=docker/dockerfile:1
+#
+# ProofGate console image — the UI in the screenshot, for a public server.
+#
+# Build from the repository root:
+#   docker build --file deploy/Dockerfile.console --tag proofgate-console:local .
+#
+# Run it the way a hosted deployment does (token required):
+#   docker run --rm -p 8080:8080 \
+#     -e PROOFGATE_CONSOLE_HOSTED=1 \
+#     -e PROOFGATE_CONSOLE_TOKEN=change-me \
+#     proofgate-console:local
+#
+# Notes
+# - The image carries the console and the two workspace packages it imports
+#   (`@proofgate/core`, `@proofgate/types`) and nothing else.
+# - Hosted mode is not baked in: `PROOFGATE_CONSOLE_HOSTED` and
+#   `PROOFGATE_CONSOLE_TOKEN` come from the environment, and the server refuses
+#   to start in hosted mode without a token.
+# - Uploads, clones and saved scans live under the OS temp directory, so they
+#   disappear when the container restarts (see docs/DEPLOY-CONSOLE.md).
+
+ARG BASE_IMAGE=node:22-bookworm-slim
+
+# --------------------------------------------------------------------- deps
+FROM ${BASE_IMAGE} AS deps
+WORKDIR /app
+RUN corepack enable
+ENV CI=true
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/cli/package.json ./packages/cli/package.json
+COPY packages/console/package.json ./packages/console/package.json
+COPY packages/core/package.json ./packages/core/package.json
+COPY packages/lsp/package.json ./packages/lsp/package.json
+COPY packages/server/package.json ./packages/server/package.json
+COPY packages/types/package.json ./packages/types/package.json
+COPY packages/verifier/package.json ./packages/verifier/package.json
+COPY packages/vscode-ext/package.json ./packages/vscode-ext/package.json
+COPY packages/web/package.json ./packages/web/package.json
+RUN pnpm install --frozen-lockfile --ignore-scripts
+
+# -------------------------------------------------------------------- build
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY packages/types/package.json packages/types/tsconfig.json ./packages/types/
+COPY packages/types/src ./packages/types/src
+COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
+COPY packages/core/src ./packages/core/src
+COPY packages/console/package.json packages/console/tsconfig.json ./packages/console/
+COPY packages/console/src ./packages/console/src
+RUN pnpm exec tsc -b packages/types packages/core packages/console \
+ && test -f packages/console/dist/bin.js
+
+# ---------------------------------------------------------------- prod-deps
+FROM ${BASE_IMAGE} AS prod-deps
+WORKDIR /app
+RUN corepack enable
+ENV CI=true NODE_ENV=production
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/cli/package.json ./packages/cli/package.json
+COPY packages/console/package.json ./packages/console/package.json
+COPY packages/core/package.json ./packages/core/package.json
+COPY packages/lsp/package.json ./packages/lsp/package.json
+COPY packages/server/package.json ./packages/server/package.json
+COPY packages/types/package.json ./packages/types/package.json
+COPY packages/verifier/package.json ./packages/verifier/package.json
+COPY packages/vscode-ext/package.json ./packages/vscode-ext/package.json
+COPY packages/web/package.json ./packages/web/package.json
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter "@proofgate/console..."
+
+# ------------------------------------------------------------------ runtime
+FROM ${BASE_IMAGE} AS runtime
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8080
+WORKDIR /app
+
+# `git` clones the public repository a visitor asks for; `ca-certificates`
+# lets it reach github.com over TLS.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && git config --system --add safe.directory '*' \
+ && rm -rf /var/lib/apt/lists/*
+
+# Production dependencies only.
+COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=node:node /app/packages/console/node_modules ./packages/console/node_modules
+COPY --from=prod-deps --chown=node:node /app/packages/core/node_modules ./packages/core/node_modules
+COPY --from=prod-deps --chown=node:node /app/packages/types/node_modules ./packages/types/node_modules
+
+# Compiled workspace packages.
+COPY --from=build --chown=node:node /app/packages/types/package.json ./packages/types/package.json
+COPY --from=build --chown=node:node /app/packages/types/dist ./packages/types/dist
+COPY --from=build --chown=node:node /app/packages/core/package.json ./packages/core/package.json
+COPY --from=build --chown=node:node /app/packages/core/dist ./packages/core/dist
+COPY --from=build --chown=node:node /app/packages/console/package.json ./packages/console/package.json
+COPY --from=build --chown=node:node /app/packages/console/dist ./packages/console/dist
+
+# The page, its script and its stylesheet (`tsc` does not emit them; the
+# server resolves them relative to its package root).
+COPY --from=build --chown=node:node /app/packages/console/public ./packages/console/public
+
+USER node
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+ENTRYPOINT ["node", "packages/console/dist/bin.js"]
