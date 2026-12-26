@@ -921,7 +921,7 @@ body:has(.pg-load) {
 .pg-load__mark {
   position: relative;
   width: clamp(7rem, 20vmin, 10.5rem);
-  aspect-ratio: 400 / 477;
+  aspect-ratio: 541 / 647;
 }
 
 .pg-load__settle,
@@ -974,7 +974,7 @@ body:has(.pg-load) {
   transform: translate(-50%, -50%);
   fill: none;
   stroke: var(--ok);
-  stroke-width: 12;
+  stroke-width: 16;
   stroke-linecap: round;
   opacity: 0;
   animation: pg-load-click var(--pg-load-cycle) ease-out var(--pg-load-delay) infinite both;

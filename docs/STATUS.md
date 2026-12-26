@@ -307,6 +307,10 @@ Statuses: `VERIFIED`, `TYPE_AND_RESCAN_VERIFIED`, `REJECTED`, `FAILED_TO_REPRODU
   highlights only (gate verdict, severity and gate badges, attack-path sink/source/guard nodes,
   remediation, warnings, error status); blue is the action colour — `Scan`, `Clone & scan`, the
   active tab and the active sidebar entry are the blue ones.
+- **Brand mark:** the sidebar logo and the top-bar mark are the supplied ProofGate shield
+  (`public/proofgate-mark.png`, 541×647, transparent — the same artwork the dashboard's loading
+  screen assembles) and the page's favicon is `public/icon.png` (512×512). Because the navy half is
+  almost the sidebar colour, both get a light rim; the artwork itself is untouched.
 - Layout: the sidebar (Analysis: Findings with the finding count, Attack graph, Files, Plain
   language, CI snippet; Repository: Scan history), the top bar with `Change repository` — the
   repository field, the scan options and the clone link fold away once a scan is on screen — then the
@@ -684,10 +688,13 @@ not measured. Driver and server shared one 8-CPU box, so these latencies are upp
   hand-written and labelled as samples in the UI.
 - **Loading screen** (`src/app/loading.tsx` + `src/components/LoadingScreen.tsx`): a full-screen
   splash that assembles the supplied shield artwork, fades away, and starts again if the page is
-  still loading. `public/proofgate-mark.png` (400×477, the paper background cut out) is the source;
-  `public/proofgate-band.png` and `public/proofgate-check.png` are that image split into layers
-  (band 68,658 opaque pixels, check 12,283, the check region 198×160 at x=104, y=159), and the two
-  layers together are the original pixel for pixel. One cycle is `--pg-load-cycle` (2.8 s): a 2 s
+  still loading. `public/proofgate-mark.png` (541×647, the paper background cut out of the supplied
+  artwork) is the source; `public/proofgate-band.png` and `public/proofgate-check.png` are that
+  image split into layers (band 129,988 opaque pixels, check 23,005, the check region 266×213 at
+  x=142, y=217), and the two layers together are the source pixel for pixel (checked by
+  re-compositing them). The band halves meet in the 87-column gap at x=227…313, which is the
+  middle of the canvas, so `clip-path: inset(0 50% 0 0)` still cuts inside the gap. One cycle is
+  `--pg-load-cycle` (2.8 s): a 2 s
   story — the two halves of the band slide in from the sides and snap on the gap, the mark settles
   with a small squash, the green check pops in and six "click" strokes flash around it, the name
   rises and the track fills — then 0.3 s of fade-out and 0.5 s of empty screen. Nothing is shown
@@ -973,10 +980,10 @@ Serverpod Cloud runs Dart and ProofGate is TypeScript, so the deployed server
 (`serverpod/proofgate_server`) is the public front door rather than the gate. It serves one of two
 static exports of `packages/web`, chosen by the Cloud variable `PROOFGATE_API_URL`:
 
-- unset → `assets/web`, the demo export (47 files, 1,856,433 bytes): committed sample data with the
+- unset → `assets/web`, the demo export (47 files, 1,518,256 bytes): committed sample data with the
   banner, `/api/gate-proxy/**` answered from `assets/demo-api` (20 recorded answers, 21 files,
   156,622 bytes — not re-implemented in Dart), mutations `403`, other `/api/**` paths `503`;
-- set → `assets/web-live`, the live export (47 files, 1,668,632 bytes): the pages read the real API in
+- set → `assets/web-live`, the live export (47 files, 1,330,629 bytes): the pages read the real API in
   the browser, and `/api/**` is forwarded to it, including `text/event-stream` bodies.
 
 `GET /healthz` reports the mode and which export is being served (`"site":"demo"|"live"`).

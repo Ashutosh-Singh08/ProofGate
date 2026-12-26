@@ -29,8 +29,8 @@ export default function LoadingScreen({ label = 'Loading…' }: LoadingScreenPro
               <img
                 className="pg-load__band pg-load__band--left"
                 src="/proofgate-band.png"
-                width={400}
-                height={477}
+                width={541}
+                height={647}
                 alt=""
                 decoding="async"
               />
@@ -38,8 +38,8 @@ export default function LoadingScreen({ label = 'Loading…' }: LoadingScreenPro
               <img
                 className="pg-load__band pg-load__band--right"
                 src="/proofgate-band.png"
-                width={400}
-                height={477}
+                width={541}
+                height={647}
                 alt=""
                 decoding="async"
               />
@@ -47,15 +47,15 @@ export default function LoadingScreen({ label = 'Loading…' }: LoadingScreenPro
               <img
                 className="pg-load__check"
                 src="/proofgate-check.png"
-                width={400}
-                height={477}
+                width={541}
+                height={647}
                 alt=""
                 decoding="async"
               />
             </div>
           </div>
-          <svg className="pg-load__click" viewBox="-100 0 600 477" focusable="false">
-            <path d="M-20 238h-34M-12 190l-26-20M-12 286l-26 20M420 238h34M412 190l26-20M412 286l26 20" />
+          <svg className="pg-load__click" viewBox="-135 0 812 645" focusable="false">
+            <path d="M-27 322h-46M-16 257l-35-27M-16 387l-35 27M568 322h46M557 257l35-27M557 387l35 27" />
           </svg>
         </div>
         <p className="pg-load__word">ProofGate</p>

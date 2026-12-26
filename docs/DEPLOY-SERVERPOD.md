@@ -62,8 +62,8 @@ serverpod/
     lib/src/web/api_route.dart     gateway to PROOFGATE_API_URL, or demo snapshots
     lib/src/web/demo_snapshots.dart reads assets/demo-api/manifest.json
     lib/src/web/health_route.dart  /healthz
-    assets/web                     demo export        (47 files, 1,856,433 bytes)
-    assets/web-live                live export        (47 files, 1,668,632 bytes)
+    assets/web                     demo export        (47 files, 1,518,256 bytes)
+    assets/web-live                live export        (47 files, 1,330,629 bytes)
     assets/demo-api                20 recorded answers (21 files, 156,622 bytes)
     scloud.yaml                    project: proof-gate
   proofgate_client/                generated client package (no endpoints yet)
